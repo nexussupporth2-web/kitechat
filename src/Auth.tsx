@@ -10,6 +10,7 @@ export default function Auth({ onAuthed }: { onAuthed: (user: User) => void }) {
   const [password, setPassword] = useState('');
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
+  const [mobile, setMobile] = useState('');
   const [locked, setLocked] = useState(false);
   const [agreed, setAgreed] = useState(false);
   const [termsOpen, setTermsOpen] = useState(false);
@@ -65,7 +66,7 @@ export default function Auth({ onAuthed }: { onAuthed: (user: User) => void }) {
         await askAllPermissions();
       }
       const deviceId = getDeviceId();
-      const body = view === 'register' ? { userId, password, name, email, deviceId, terms: TERMS_VERSION } : { userId, password, deviceId };
+      const body = view === 'register' ? { userId, password, name, email, mobile, deviceId, terms: TERMS_VERSION } : { userId, password, deviceId };
       const res = await api<{ token?: string; user?: User; needsApproval?: boolean; requestId?: string }>(view === 'register' ? '/api/register' : '/api/login', body);
       if (res.needsApproval && res.requestId) {
         startWaiting(res.requestId);
@@ -162,7 +163,13 @@ export default function Auth({ onAuthed }: { onAuthed: (user: User) => void }) {
             <div>
               <label className="block text-xs font-semibold uppercase tracking-wider text-slate-400 mb-1.5">Email</label>
               <input className={input} type="email" required maxLength={120} value={email} onChange={e => setEmail(e.target.value)} placeholder="you@example.com" autoComplete="email" />
-              <p className="text-[11px] text-slate-500 mt-1.5">Used only to send you a login code if your ID gets locked.</p>
+            </div>
+          )}
+          {view === 'register' && (
+            <div>
+              <label className="block text-xs font-semibold uppercase tracking-wider text-slate-400 mb-1.5">Mobile number</label>
+              <input className={input} type="tel" inputMode="tel" required maxLength={16} value={mobile} onChange={e => setMobile(e.target.value.replace(/[^\d+\s-]/g, ''))} placeholder="e.g. 98765 43210" autoComplete="tel" />
+              <p className="text-[11px] text-slate-500 mt-1.5">Email and mobile are used only to confirm it's you if you need to reset your password.</p>
             </div>
           )}
           <div>

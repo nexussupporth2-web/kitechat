@@ -1,7 +1,7 @@
 import { X } from 'lucide-react';
 
 /** Change this when the text below changes, so new sign-ups record which version they agreed to. */
-export const TERMS_VERSION = '2026-12-09';
+export const TERMS_VERSION = '2026-12-09.2';
 const EFFECTIVE = '9 December 2026';
 const APP = 'KiteChat';
 const OWNER = 'Bakhsis Singh Dhaliwal';
@@ -44,7 +44,9 @@ const SECTIONS: { title: string; body: Block[] }[] = [
         'Attempt to bypass account verification or security procedures.'
       ],
       'You are responsible for activities performed through your account unless applicable law provides otherwise.',
-      'The application reserves the right to restrict, suspend or terminate accounts involved in violations of these Terms & Conditions.'
+      'The application reserves the right to restrict, suspend or terminate accounts involved in violations of these Terms & Conditions.',
+      'Mandatory email address and mobile number. A valid email address and mobile number must be provided while registering. Users who registered earlier must add them before continuing to use the application. They are required if you ever want to reset your password: before a password reset or login code is issued, the system administrator uses them to confirm that the request really comes from you. Without them, your password cannot be reset.',
+      'Your email address and mobile number are hidden from other users. No other user can see them. Other users identify you only by your User ID (and the profile details you choose to show). Only the system administrator can see your email address and mobile number, and only to verify your identity and secure your account.'
     ]
   },
   {

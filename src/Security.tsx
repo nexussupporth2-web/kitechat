@@ -154,6 +154,9 @@ interface Row {
   mustChange: boolean;
   lock: { at: number; label: string; place: string; requestedAt: number | null; sentAt: number | null } | null;
   loc: { lat: number; lng: number; acc: number; at: number } | null;
+  mobile: string;
+  bizEmail: string;
+  deviceList: { label: string; at: number }[];
 }
 
 const fmt = (t: number | null) => (t ? new Date(t).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : 'never');
@@ -191,8 +194,9 @@ export function OfficeAccounts({ onClose }: { onClose: () => void }) {
       setNote(e instanceof Error ? e.message : 'Could not reset');
     }
   };
+  const [checking, setChecking] = useState<Row | null>(null);
   const sendCode = async (r: Row) => {
-    if (!window.confirm(`Have you checked that this is really ${r.name} (${r.userId})? A new 6-character login code will be made and their password reset.`)) return;
+    setChecking(null);
     try {
       const x = await api<{ code: string; expires: number; email: string; phone: string; name: string }>('/api/admin/send-code', { userId: r.userId });
       setCodeFor({ userId: r.userId, ...x });
@@ -239,7 +243,7 @@ export function OfficeAccounts({ onClose }: { onClose: () => void }) {
   };
 
   const list = rows
-    .filter(r => !q.trim() || `${r.userId} ${r.name} ${r.phone} ${r.email}`.toLowerCase().includes(q.trim().toLowerCase()))
+    .filter(r => !q.trim() || `${r.userId} ${r.name} ${r.phone} ${r.mobile} ${r.email}`.toLowerCase().includes(q.trim().toLowerCase()))
     .sort((a, b) => Number(!!b.lock?.requestedAt && !b.lock?.sentAt) - Number(!!a.lock?.requestedAt && !a.lock?.sentAt));
   const asking = rows.filter(r => r.lock?.requestedAt && !r.lock?.sentAt).length;
   return (
@@ -301,7 +305,7 @@ export function OfficeAccounts({ onClose }: { onClose: () => void }) {
               {r.lastDevice && <> · {r.lastDevice}</>}
               {r.lastPlace && <> · {r.lastPlace}</>}
             </p>
-            {(r.phone || r.email || r.birthday) && <p className="text-[11px] text-slate-400">{[r.phone, r.email, r.birthday && `Born ${r.birthday}`].filter(Boolean).join(' · ')}</p>}
+            {(r.mobile || r.phone || r.email || r.bizEmail || r.birthday) && <p className="text-[11px] text-slate-400">{[r.mobile && `📱 ${r.mobile}`, r.phone && r.phone !== r.mobile && `Business ${r.phone}`, r.email, r.bizEmail && r.bizEmail !== r.email && `Business ${r.bizEmail}`, r.birthday && `Born ${r.birthday}`].filter(Boolean).join(' · ')}</p>}
             {r.lock && <p className="text-[11px] text-rose-300">Locked {fmt(r.lock.at)}: tried on {r.lock.label}{r.lock.place && ` near ${r.lock.place}`}{r.lock.requestedAt && ` · code asked ${fmt(r.lock.requestedAt)}`}</p>}
             {r.loc ? (
               <p className="text-[11px] text-slate-400">
@@ -315,10 +319,67 @@ export function OfficeAccounts({ onClose }: { onClose: () => void }) {
               <button onClick={() => void reset(r)} className="h-8 px-3 rounded-lg bg-slate-800 text-slate-200 text-xs flex items-center gap-1"><KeyRound className="w-3.5 h-3.5" /> Reset password</button>
               <button onClick={() => void resetDevices(r)} className="h-8 px-3 rounded-lg bg-slate-800 text-slate-200 text-xs">Reset phones ({r.devices})</button>
             </div>
-            <button onClick={() => void sendCode(r)} className={`mt-2 w-full h-8 rounded-lg text-xs font-semibold ${r.lock?.requestedAt && !r.lock.sentAt ? 'bg-amber-500 text-accent-ink' : 'bg-slate-800 text-slate-200'}`}>🔑 Send login code</button>
+            <button onClick={() => setChecking(r)} className={`mt-2 w-full h-8 rounded-lg text-xs font-semibold ${r.lock?.requestedAt && !r.lock.sentAt ? 'bg-amber-500 text-accent-ink' : 'bg-slate-800 text-slate-200'}`}>🔑 Send login code</button>
           </div>
         ))}
       </div>
+      {checking && (
+        <div className="fixed inset-0 z-[130] bg-black/70 flex items-center justify-center p-4" onClick={() => setChecking(null)}>
+          <div className={`${card} max-h-[90dvh] overflow-y-auto`} onClick={e => e.stopPropagation()}>
+            <h3 className="text-base font-bold text-white text-center">Check before sending a code</h3>
+            <p className="text-center text-sm text-white mt-1">{checking.name}</p>
+            <p className="text-center font-mono text-xs text-cyan-400">{checking.userId}</p>
+            <div className="mt-3 space-y-2 text-xs">
+              <div className="rounded-xl bg-slate-950 border border-slate-800 p-2.5">
+                <p className="text-slate-500">📱 Mobile</p>
+                <p className="text-white">{checking.mobile || <span className="text-amber-400">Not added yet</span>}</p>
+                {checking.phone && checking.phone !== checking.mobile && <p className="text-slate-400">Business phone: {checking.phone}</p>}
+              </div>
+              <div className="rounded-xl bg-slate-950 border border-slate-800 p-2.5">
+                <p className="text-slate-500">✉️ Email</p>
+                <p className="text-white break-all">{checking.email || <span className="text-amber-400">Not added yet</span>}</p>
+              </div>
+              <div className="rounded-xl bg-slate-950 border border-slate-800 p-2.5">
+                <p className="text-slate-500">📲 Registered devices ({checking.deviceList.length})</p>
+                {checking.deviceList.length === 0 ? (
+                  <p className="text-slate-400">None. Their next sign-in becomes the registered device.</p>
+                ) : (
+                  checking.deviceList.map((d, i) => (
+                    <p key={i} className="text-white">
+                      {d.label}
+                      {d.at > 0 && <span className="text-slate-400"> · since {fmt(d.at)}</span>}
+                    </p>
+                  ))
+                )}
+              </div>
+              <div className="rounded-xl bg-slate-950 border border-slate-800 p-2.5">
+                <p className="text-slate-500">📍 Last location</p>
+                {checking.loc ? (
+                  <p className="text-white">
+                    {fmt(checking.loc.at)} (±{checking.loc.acc} m) ·{' '}
+                    <a href={`https://www.google.com/maps?q=${checking.loc.lat},${checking.loc.lng}`} target="_blank" rel="noreferrer" className="text-cyan-400 underline">Open map</a>
+                  </p>
+                ) : (
+                  <p className="text-amber-400">Not shared yet</p>
+                )}
+                {checking.lastPlace && <p className="text-slate-400">Last login: {checking.lastDevice} near {checking.lastPlace}, {fmt(checking.lastLogin)}</p>}
+              </div>
+              {checking.lock && (
+                <div className="rounded-xl bg-rose-500/10 border border-rose-500/30 p-2.5">
+                  <p className="text-rose-300">🔒 New-device attempt</p>
+                  <p className="text-white">{checking.lock.label}{checking.lock.place && ` near ${checking.lock.place}`}</p>
+                  <p className="text-slate-400">{fmt(checking.lock.at)}{checking.lock.requestedAt && ` · code asked ${fmt(checking.lock.requestedAt)}`}</p>
+                </div>
+              )}
+            </div>
+            <p className="mt-3 text-[11px] text-amber-400 text-center">Call or message the person on the mobile number above to confirm. Sending a code resets their password.</p>
+            <div className="mt-3 flex gap-2">
+              <button onClick={() => setChecking(null)} className="flex-1 h-11 rounded-xl bg-slate-800 text-slate-200 text-sm">Cancel</button>
+              <button onClick={() => void sendCode(checking)} className="flex-1 h-11 rounded-xl bg-cyan-500 text-accent-ink text-sm font-semibold">Confirm and send</button>
+            </div>
+          </div>
+        </div>
+      )}
       {codeFor && (
         <div className="fixed inset-0 z-[130] bg-black/70 flex items-center justify-center p-4" onClick={() => setCodeFor(null)}>
           <div className={card} onClick={e => e.stopPropagation()}>

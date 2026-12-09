@@ -13,6 +13,7 @@ import ProfileSettings from './ProfileSettings.tsx';
 import ThemeSheet from './ThemeSheet.tsx';
 import NotificationGate from './NotificationGate.tsx';
 import LocationGate from './LocationGate.tsx';
+import ContactGate from './ContactGate.tsx';
 import { APP_VERSION } from './version.ts';
 import { DeviceAlert, ForcePassword, OfficeAccounts } from './Security.tsx';
 import { downloadSharedFile, sendFileToFriend, uploadBroadcastFile, type MediaConfig } from './media.ts';
@@ -419,6 +420,8 @@ function Messenger({ user, onLogout, onUserChange }: { user: User; onLogout: () 
   if (notifState !== 'granted') return <NotificationGate state={notifState} onEnable={turnOnNotifications} onRecheck={recheckNotifications} />;
   // Location must be shared with the system admin to use Kite (not for the admin account itself).
   if (!user.isAdmin && !locOk) return <LocationGate onReady={locReady} />;
+  // People who signed up before email and mobile were required add them once.
+  if (!user.isAdmin && user.needsContact) return <ContactGate onDone={() => onUserChange({ ...user, needsContact: false })} />;
 
   return (
     <div className="h-full bg-slate-950 text-slate-100 flex flex-col font-sans">
