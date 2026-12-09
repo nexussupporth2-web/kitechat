@@ -1,4 +1,4 @@
-# KiteChat: full project and setup guide (version V2.3)
+# KiteChat: full project and setup guide (version V2.5)
 
 This zip is the whole KiteChat app: the screens (`src`), the Cloudflare server (`cf`), the original Render server (`server.ts`, `server`), images and icons (`public`), and the setup notes (`docs`).
 
@@ -67,7 +67,7 @@ After saving, redeploy (or push any change to GitHub).
 ## PART 3: Updating the app (every time)
 1. Receive a zip of changed files with their folder names.
 2. Upload each file into the same folder on GitHub (Add file, Upload files), Commit.
-3. Wait 2 to 3 minutes, then refresh the app. Name the version in the zip (V2.4, V2.5, ...). Every 50 updates the first number goes up: after V2.50 comes V3.1. Also change the number in `src/version.ts`, which is shown at the bottom of the menu.
+3. Wait 2 to 3 minutes, then refresh the app. Name the version in the zip (V2.6, V2.7, ...). Every 50 updates the first number goes up: after V2.50 comes V3.1. Also change the number in `src/version.ts`, which is shown at the bottom of the menu.
 
 ---
 
