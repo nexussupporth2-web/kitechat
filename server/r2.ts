@@ -77,4 +77,4 @@ export async function head(key: string): Promise<{ size: number; type: string } 
 
 export async function remove(key: string): Promise<void> {
   await c().send(new DeleteObjectCommand({ Bucket: R2_BUCKET, Key: key }));
-  }
+}

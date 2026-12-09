@@ -32,6 +32,8 @@ export function networkRouter({ requireAuth, areFriends, isAdmin, io }: Deps) {
     const owner = data.users[p.ownerId];
     if (owner?.blocked && p.ownerId !== me.userId && !isAdmin(me)) return false;
     if (p.ownerId === me.userId) return true;
+    // Somebody shared it with me on purpose.
+    if (!feed && p.sharedWith?.some(s => s.userId === me.userId)) return true;
     // The admin can open a private post only when somebody reported it.
     if (!feed && isAdmin(me) && data.reports.some(r => r.postId === p.id)) return true;
     if (me.hidden?.includes(p.ownerId)) return false;
@@ -110,11 +112,11 @@ export function networkRouter({ requireAuth, areFriends, isAdmin, io }: Deps) {
         return res.status(413).json({ error: 'File is too large' });
       }
       const used = data.posts.filter(p => p.ownerId === me.userId).reduce((s, p) => s + p.size, 0);
-      if (used + info.size > 200 * 1024 * 1024) {
+      if (used + info.size > 100 * 1024 * 1024) {
         await remove(key).catch(() => {});
         return res.status(413).json({ error: 'Storage full. Delete something first.' });
       }
-      const v = await checkUpload(me, key, info.type, 'network post');
+      const v = await checkUpload(me, key, info.type, 'network post', req.body?.frames);
       if (!v.ok) return res.status(v.status ?? 400).json({ error: v.error, blocked: v.blocked });
       data.posts.push({
         id: crypto.randomUUID(),
@@ -154,6 +156,49 @@ export function networkRouter({ requireAuth, areFriends, isAdmin, io }: Deps) {
     const posts = [];
     for (const p of page) posts.push(await view(me, p, cache));
     res.json({ posts, next: more ? page[page.length - 1].createdAt : null });
+  });
+
+  // ---------- one post, sharing and Received ----------
+
+  router.get('/network/posts/:id', requireAuth, async (req, res) => {
+    const me = res.locals.user as User;
+    const p = data.posts.find(x => x.id === req.params.id);
+    if (!p || !canSee(me, p)) return res.status(404).json({ error: 'Not found' });
+    res.json({ post: await view(me, p, new Map()) });
+  });
+
+  router.post('/network/posts/:id/share', requireAuth, (req, res) => {
+    const me = res.locals.user as User;
+    const p = data.posts.find(x => x.id === req.params.id);
+    if (!p || !canSee(me, p)) return res.status(404).json({ error: 'Not found' });
+    const to = typeof req.body?.userId === 'string' ? req.body.userId.trim().toUpperCase() : '';
+    const target = data.users[to];
+    if (!target || target.blocked || target.userId === me.userId) return res.status(404).json({ error: 'No such friend' });
+    if (!areFriends(me.userId, to)) return res.status(403).json({ error: 'You can share only with your friends' });
+    if (tooFast(me.userId, 20)) return res.status(429).json({ error: 'You are sharing too fast. Wait a moment.' });
+    if (p.ownerId !== to) {
+      p.sharedWith = p.sharedWith ?? [];
+      if (!p.sharedWith.some(s => s.userId === to && s.by === me.userId)) p.sharedWith.push({ userId: to, by: me.userId, at: Date.now() });
+      if (p.sharedWith.length > 300) p.sharedWith = p.sharedWith.slice(-300);
+      save();
+      io?.to(`user:${to}`).emit('post-shared', { postId: p.id, by: me.name });
+    }
+    res.json({ ok: true });
+  });
+
+  /** Photos and videos friends shared with me, newest first. */
+  router.get('/received', requireAuth, async (_req, res) => {
+    const me = res.locals.user as User;
+    const rows = data.posts
+      .filter(p => isNet(p) && !data.users[p.ownerId]?.blocked)
+      .map(p => ({ p, s: (p.sharedWith ?? []).filter(x => x.userId === me.userId).sort((a, b) => b.at - a.at)[0] }))
+      .filter(r => r.s)
+      .sort((a, b) => b.s!.at - a.s!.at)
+      .slice(0, 100);
+    const cache = new Map<string, string | null>();
+    const items = [];
+    for (const r of rows) items.push({ ...(await view(me, r.p, cache)), sharedBy: data.users[r.s!.by]?.name ?? 'Someone', sharedAt: r.s!.at });
+    res.json({ items });
   });
 
   // ---------- reactions ----------
