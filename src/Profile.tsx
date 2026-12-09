@@ -43,8 +43,8 @@ interface Props {
   isMe: boolean;
   /** Shows a back arrow (used when this is opened over a chat). */
   onBack?: () => void;
-  /** Shown for a friend's profile. `draft` is text to put in the typing box (from "Enquire"). */
-  onMessage?: (draft?: string) => void;
+  /** Shown for a friend's profile. */
+  onMessage?: () => void;
   /** Called after a friend request is accepted, so the chat list can refresh. */
   onFriendsChanged?: () => void;
   /** Extra content shown under the album (used by the Stories & Reels page). */
@@ -167,45 +167,9 @@ export default function Profile({ userId, isMe, onBack, onMessage, onFriendsChan
     }
   };
 
-  // While loading or when the profile cannot be shown, there is still a way back.
-  const backBtn = onBack ? (
-    <button onClick={onBack} className="absolute top-3 left-3 w-10 h-10 rounded-full hover:bg-slate-800 text-slate-300 flex items-center justify-center" aria-label="Back">
-      <ArrowLeft className="w-5 h-5" />
-    </button>
-  ) : null;
   if (!data) {
-    // A private profile (for example opened from a shop's QR code): still allow a friend request.
-    if (error && !isMe) {
-      return (
-        <div className="relative flex-1 flex flex-col items-center justify-center gap-3 p-8 text-center">
-          {backBtn}
-          <p className="text-sm text-slate-300">
-            This profile is only visible to friends. Send <span className="font-mono text-cyan-400">{userId}</span> a friend request to chat.
-          </p>
-          <button
-            onClick={async () => {
-              setNotice('');
-              try {
-                const r = await api<{ state: 'sent' | 'friends' }>('/api/friends/request', { userId });
-                if (r.state === 'friends') {
-                  onFriendsChanged?.();
-                  void load();
-                } else setNotice('Friend request sent. You can chat once they accept.');
-              } catch (e) {
-                setNotice(e instanceof Error ? e.message : 'Could not send the request');
-              }
-            }}
-            className="px-5 py-3 rounded-2xl bg-cyan-500 hover:bg-cyan-400 text-accent-ink text-sm font-semibold flex items-center gap-2"
-          >
-            <UserPlus className="w-4 h-4" /> Send friend request
-          </button>
-          {notice && <p role="status" className="text-xs text-amber-300">{notice}</p>}
-        </div>
-      );
-    }
     return (
-      <div className="relative flex-1 flex items-center justify-center text-sm text-slate-400 p-8 text-center">
-        {backBtn}
+      <div className="flex-1 flex items-center justify-center text-sm text-slate-400 p-8 text-center">
         {error || 'Loading profile…'}
       </div>
     );
@@ -359,21 +323,7 @@ export default function Profile({ userId, isMe, onBack, onMessage, onFriendsChan
             ))}
           </div>
         )}
-        {!isMe && (
-          <BusinessInfo
-            b={data.business}
-            hideCover
-            enquire={{
-              // Friends only: others are asked to send a friend request first.
-              label: data.isFriend ? 'Enquire' : data.requestState === 'sent' ? 'Request sent' : data.requestState === 'received' ? 'Accept request to enquire' : 'Send a friend request to enquire',
-              disabled: !data.isFriend && (data.requestState === 'sent' || friendBusy),
-              onClick: p => {
-                if (data.isFriend) onMessage?.(`Hi, I'm interested in ${p.name}${p.price ? ` (${p.price})` : ''}. `);
-                else void friendAction();
-              }
-            }}
-          />
-        )}
+        {!isMe && <BusinessInfo b={data.business} hideCover />}
         {children}
       </div>
 

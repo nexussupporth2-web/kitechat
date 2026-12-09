@@ -20,6 +20,21 @@ export function setToken(t: string | null) {
   }
 }
 
+/** A random ID for this phone/browser. The server uses it to recognise a phone it has seen before. */
+export function getDeviceId(): string {
+  const K = 'kitechat.device';
+  try {
+    let d = localStorage.getItem(K);
+    if (!d || d.length < 8) {
+      d = crypto.randomUUID();
+      localStorage.setItem(K, d);
+    }
+    return d;
+  } catch {
+    return 'nostorage-' + Math.random().toString(36).slice(2, 12);
+  }
+}
+
 export function getToken() {
   return token;
 }
