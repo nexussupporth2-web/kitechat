@@ -79,6 +79,12 @@ export interface User {
    * 6-character code from the admin opens the account again (shown on the registered phone, or sent by the admin).
    */
   lock?: { at: number; label: string; place: string; requestedAt?: number; code?: string; codeExp?: number; tries?: number; sentAt?: number };
+  /** Private email given at sign-up (separate from the business email shown on a business profile). Only the admin sees it. */
+  regEmail?: string;
+  /** Personal mobile number, used with the email to confirm who someone is before sending a login code. */
+  mobile?: string;
+  /** Name of each registered phone (by device id), and when it was registered. */
+  deviceNames?: Record<string, { label: string; at: number }>;
   /** When this person ticked "Terms and conditions" at sign-up, and which version. */
   terms?: { version: string; at: number; place: string };
   /** The last exact location this person's phone shared with the system admin. */
