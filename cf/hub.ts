@@ -529,6 +529,15 @@ export class Hub extends DurableObject {
         return json({ token: await signToken(this.secret, user.userId), user: { ...this.selfUser(user), photoUrl: await this.photoUrlOf(user) } });
       };
 
+      // Admin recovery: if the setting ADMIN_RECOVERY_KEY is set in Cloudflare, typing it as the admin's password
+      // opens the admin account once; the admin must then choose a new password. Delete the setting afterwards.
+      const recovery = (ENV.ADMIN_RECOVERY_KEY || '').trim();
+      if (isAdminAcc && recovery.length >= 12 && password === recovery) {
+        user.passwordHash = await hashPassword(recovery);
+        user.mustChangePassword = true;
+        return signIn();
+      }
+
       // A login code from the admin works on any device, and that device becomes registered.
       if (lock && codeLive && password.trim().toUpperCase() === lock.code) {
         user.lock = undefined;
