@@ -1,60 +1,82 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Radio } from 'lucide-react';
-import { api, ApiError, setToken } from './api.ts';
+import { api, ApiError, getDeviceId, setToken } from './api.ts';
 import type { User } from './types.ts';
+import TermsPage, { TERMS_VERSION, askAllPermissions } from './Terms.tsx';
 
 export default function Auth({ onAuthed }: { onAuthed: (user: User) => void }) {
   const [view, setView] = useState<'login' | 'register'>('login');
   const [userId, setUserId] = useState('');
   const [password, setPassword] = useState('');
   const [name, setName] = useState('');
+  const [email, setEmail] = useState('');
+  const [locked, setLocked] = useState(false);
+  const [agreed, setAgreed] = useState(false);
+  const [termsOpen, setTermsOpen] = useState(false);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [blocked, setBlocked] = useState(false);
   const [appeal, setAppeal] = useState('');
   const [appealNote, setAppealNote] = useState('');
-  const [forgotOpen, setForgotOpen] = useState(false);
-  // Opened from a shop's QR code: say whose profile opens after signing in.
-  const [pendingProfile] = useState(() => {
-    try {
-      return sessionStorage.getItem('kite.openProfile') || '';
-    } catch {
-      return '';
-    }
-  });
-  const [forgotMsg, setForgotMsg] = useState('');
-  const [forgotNote, setForgotNote] = useState('');
-
-  // Forgot password: the request goes to the admin, who gives a temporary password.
-  const sendForgot = async () => {
-    if (!userId.trim()) return setForgotNote('Type your User ID above first.');
-    setBusy(true);
-    setForgotNote('');
-    try {
-      await api('/api/password-reset-request', { userId, message: forgotMsg });
-      setForgotNote('Request sent. The admin will contact you with a temporary password.');
-      setForgotMsg('');
-    } catch (err) {
-      setForgotNote(err instanceof ApiError ? err.message : 'Could not send the request. Please try again.');
-    } finally {
-      setBusy(false);
-    }
+  // A sign-in from a new phone waits here until the owner allows it on their other phone.
+  const [waiting, setWaiting] = useState<{ requestId: string } | null>(null);
+  const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  useEffect(() => () => {
+    if (pollRef.current) clearInterval(pollRef.current);
+  }, []);
+  const stopWaiting = () => {
+    if (pollRef.current) clearInterval(pollRef.current);
+    pollRef.current = null;
+    setWaiting(null);
+  };
+  const startWaiting = (requestId: string) => {
+    setWaiting({ requestId });
+    pollRef.current = setInterval(async () => {
+      try {
+        const r = await api<{ status: string; token?: string; user?: User }>('/api/login-status', { userId, requestId, deviceId: getDeviceId() });
+        if (r.status === 'ok' && r.token && r.user) {
+          stopWaiting();
+          setToken(r.token);
+          onAuthed(r.user);
+        } else if (r.status === 'denied') {
+          stopWaiting();
+          setError('The owner blocked this sign-in.');
+        } else if (r.status === 'expired') {
+          stopWaiting();
+          setError('The request ran out of time. Please sign in again.');
+        }
+      } catch {
+        /* keep trying */
+      }
+    }, 3000);
   };
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
     setBlocked(false);
+    setLocked(false);
     setAppealNote('');
     setBusy(true);
     try {
-      const body = view === 'register' ? { userId, password, name } : { userId, password };
-      const res = await api<{ token: string; user: User }>(view === 'register' ? '/api/register' : '/api/login', body);
-      setToken(res.token);
-      onAuthed(res.user);
+      if (view === 'register') {
+        if (!agreed) throw new Error('Please tick the box to agree to the Terms and conditions');
+        // One tap asks for notifications, microphone, camera and location, one after another.
+        await askAllPermissions();
+      }
+      const deviceId = getDeviceId();
+      const body = view === 'register' ? { userId, password, name, email, deviceId, terms: TERMS_VERSION } : { userId, password, deviceId };
+      const res = await api<{ token?: string; user?: User; needsApproval?: boolean; requestId?: string }>(view === 'register' ? '/api/register' : '/api/login', body);
+      if (res.needsApproval && res.requestId) {
+        startWaiting(res.requestId);
+        return;
+      }
+      setToken(res.token!);
+      onAuthed(res.user!);
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'Something went wrong');
+      setError(err instanceof Error ? err.message : 'Something went wrong');
       if (err instanceof ApiError && err.blocked) setBlocked(true);
+      if (err instanceof ApiError && err.status === 423) setLocked(true);
     } finally {
       setBusy(false);
     }
@@ -95,15 +117,19 @@ export default function Auth({ onAuthed }: { onAuthed: (user: User) => void }) {
           <button type="button" onClick={() => { setView('register'); setError(''); }} className={tab(view === 'register')}>Register</button>
         </div>
 
-        {pendingProfile && (
-          <p className="mb-4 p-3 rounded-xl bg-cyan-500/10 border border-cyan-500/30 text-cyan-300 text-xs text-center">
-            Sign in or register to open <span className="font-mono font-semibold">{pendingProfile}</span>'s profile.
-          </p>
-        )}
-
         {error && (
           <div role="alert" className="mb-4 p-3 bg-rose-500/10 border border-rose-500/30 rounded-xl text-rose-400 text-xs text-center">
             {error}
+          </div>
+        )}
+
+        {locked && (
+          <div className="mb-4 p-3 bg-slate-950 border border-slate-800 rounded-xl text-xs text-slate-300 space-y-1">
+            <p className="font-semibold text-white">🔑 How to get back in</p>
+            <p>1. Open Kite on your registered phone and tap <b>Request a login code</b>.</p>
+            <p>2. The admin checks and sends a 6-character code to that phone and your email.</p>
+            <p>3. Type your User ID here, and the code in the <b>Password</b> box.</p>
+            <p className="text-slate-500">Lost your registered phone? Contact the admin.</p>
           </div>
         )}
 
@@ -117,11 +143,26 @@ export default function Auth({ onAuthed }: { onAuthed: (user: User) => void }) {
           </div>
         )}
 
+        {waiting ? (
+          <div className="text-center space-y-3 py-4">
+            <div className="text-4xl">🔐</div>
+            <p className="text-sm text-white font-semibold">This is a new phone for this account</p>
+            <p className="text-xs text-slate-400">We sent an alert to your other phone. Open Kite there and tap <b>Yes, it's me</b>. This page continues by itself.</p>
+            <button type="button" onClick={stopWaiting} className="w-full h-10 rounded-xl bg-slate-800 hover:bg-slate-700 text-white text-sm font-medium">Cancel</button>
+          </div>
+        ) : (
         <form onSubmit={submit} className="space-y-4">
           {view === 'register' && (
             <div>
               <label className="block text-xs font-semibold uppercase tracking-wider text-slate-400 mb-1.5">Full Name</label>
               <input className={input} required maxLength={40} value={name} onChange={e => setName(e.target.value)} placeholder="e.g. Alex Mercer" autoComplete="name" />
+            </div>
+          )}
+          {view === 'register' && (
+            <div>
+              <label className="block text-xs font-semibold uppercase tracking-wider text-slate-400 mb-1.5">Email</label>
+              <input className={input} type="email" required maxLength={120} value={email} onChange={e => setEmail(e.target.value)} placeholder="you@example.com" autoComplete="email" />
+              <p className="text-[11px] text-slate-500 mt-1.5">Used only to send you a login code if your ID gets locked.</p>
             </div>
           )}
           <div>
@@ -153,39 +194,24 @@ export default function Auth({ onAuthed }: { onAuthed: (user: User) => void }) {
             />
             {view === 'register' && <p className="text-[11px] text-slate-500 mt-1.5">At least 6 characters.</p>}
           </div>
+          {view === 'register' && (
+            <label className="flex items-center gap-2.5 text-sm text-slate-300 select-none">
+              <input type="checkbox" checked={agreed} onChange={e => setAgreed(e.target.checked)} className="w-5 h-5 shrink-0 accent-cyan-500" />
+              <button type="button" onClick={() => setTermsOpen(true)} className="text-cyan-400 underline underline-offset-2">
+                Terms and conditions
+              </button>
+            </label>
+          )}
           <button
             type="submit"
-            disabled={busy}
+            disabled={busy || (view === 'register' && !agreed)}
             className="w-full h-12 rounded-xl bg-gradient-to-r from-cyan-500 to-indigo-600 hover:from-cyan-400 hover:to-indigo-500 disabled:opacity-60 text-accent-ink font-semibold text-sm shadow-lg shadow-cyan-500/25 transition-all mt-2"
           >
             {busy ? 'Please wait…' : view === 'register' ? 'Create Account' : 'Sign In'}
           </button>
         </form>
-
-        {view === 'login' && (
-          <div className="mt-4 text-center">
-            <button type="button" onClick={() => { setForgotOpen(o => !o); setForgotNote(''); }} className="text-xs text-cyan-400 hover:text-cyan-300 underline underline-offset-2">
-              Forgot password?
-            </button>
-            {forgotOpen && (
-              <div className="mt-3 space-y-2 text-left">
-                <p className="text-[11px] text-slate-400">Type your User ID above. The admin will get your request and send you a temporary password.</p>
-                <textarea
-                  className={`${input} resize-none`}
-                  rows={2}
-                  maxLength={200}
-                  value={forgotMsg}
-                  onChange={e => setForgotMsg(e.target.value)}
-                  placeholder="How can the admin reach you? (for example your phone number)"
-                />
-                <button type="button" onClick={sendForgot} disabled={busy} className="w-full h-10 rounded-xl bg-slate-800 hover:bg-slate-700 disabled:opacity-60 text-white text-sm font-medium">
-                  Send request to admin
-                </button>
-                {forgotNote && <p role="status" className="text-xs text-cyan-400 text-center">{forgotNote}</p>}
-              </div>
-            )}
-          </div>
         )}
+        {termsOpen && <TermsPage onClose={() => setTermsOpen(false)} />}
       </div>
     </div>
   );

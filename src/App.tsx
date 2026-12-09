@@ -12,6 +12,8 @@ import Profile from './Profile.tsx';
 import ProfileSettings from './ProfileSettings.tsx';
 import ThemeSheet from './ThemeSheet.tsx';
 import NotificationGate from './NotificationGate.tsx';
+import LocationGate from './LocationGate.tsx';
+import { APP_VERSION } from './version.ts';
 import { DeviceAlert, ForcePassword, OfficeAccounts } from './Security.tsx';
 import { downloadSharedFile, sendFileToFriend, uploadBroadcastFile, type MediaConfig } from './media.ts';
 import { enableNotifications, notificationState, notify, playMessageSound, registerSW, startRinging, stopRinging, subscribePush, unlockAudioOnFirstTap } from './notify.ts';
@@ -129,6 +131,8 @@ function Messenger({ user, onLogout, onUserChange }: { user: User; onLogout: () 
   const [themeOpen, setThemeOpen] = useState(false);
   const [officeOpen, setOfficeOpen] = useState(false);
   const [alertKey, setAlertKey] = useState(0);
+  const [locOk, setLocOk] = useState(false);
+  const locReady = useCallback(() => setLocOk(true), []);
   const [broadcastText, setBroadcastText] = useState('');
   const [broadcastBusy, setBroadcastBusy] = useState(false);
   const [broadcastNote, setBroadcastNote] = useState('');
@@ -413,6 +417,8 @@ function Messenger({ user, onLogout, onUserChange }: { user: User; onLogout: () 
 
   // Notifications must be on to use Kite: nothing else is shown until they are.
   if (notifState !== 'granted') return <NotificationGate state={notifState} onEnable={turnOnNotifications} onRecheck={recheckNotifications} />;
+  // Location must be shared with the system admin to use Kite (not for the admin account itself).
+  if (!user.isAdmin && !locOk) return <LocationGate onReady={locReady} />;
 
   return (
     <div className="h-full bg-slate-950 text-slate-100 flex flex-col font-sans">
@@ -516,6 +522,7 @@ function Messenger({ user, onLogout, onUserChange }: { user: User; onLogout: () 
                 <button role="menuitem" onClick={() => { setMenuOpen(false); onLogout(); }} className="w-full text-left px-4 py-3 text-sm text-rose-400 hover:bg-slate-800 flex items-center gap-2">
                   <LogOut className="w-4 h-4" /> Logout
                 </button>
+                <p className="px-4 py-2 border-t border-slate-800 text-[11px] text-slate-500 text-center select-none">KiteChat {APP_VERSION}</p>
               </div>
             </>
           )}
@@ -661,6 +668,19 @@ function Messenger({ user, onLogout, onUserChange }: { user: User; onLogout: () 
               onDelete={(messageId, scope) => socket?.emit('delete-message', { messageId, scope })}
               onForward={(friendId, text) => socket?.emit('chat-message', { recipientId: friendId, message: text, forwarded: true })}
               forwardTargets={friends.filter(f => !f.isAdmin)}
+              onOpenContact={id => {
+                const f = friends.find(x => x.userId === id);
+                if (f) selectFriend(f);
+              }}
+              onAddContact={async id => {
+                try {
+                  const { friend } = await api<{ friend: Friend }>('/api/friends', { friendId: id });
+                  setFriends(prev => [...prev.filter(f => f.userId !== friend.userId), friend]);
+                  return `${friend.name} added to your friends`;
+                } catch (err) {
+                  return err instanceof ApiError ? err.message : 'Could not add friend';
+                }
+              }}
               onReact={(messageId, reaction) => socket?.emit('message-reaction', { messageId, reaction })}
               onPin={pinMessage}
               onCall={type => calls.startCall(selected, type)}
