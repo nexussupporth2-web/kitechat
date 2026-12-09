@@ -51,6 +51,9 @@ const loginCode = () => {
   return Array.from(crypto.getRandomValues(new Uint8Array(6)), x => A[x % A.length]).join('');
 };
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+/** Mobile number: 10 to 15 digits, an optional + in front. Spaces and dashes are removed first. */
+const cleanMobile = (v: unknown) => (typeof v === 'string' ? v.replace(/[\s-]/g, '').slice(0, 16) : '');
+const MOBILE_RE = /^\+?\d{10,15}$/;
 
 const BLOCKED_MSG = blockedMessage;
 const TOKEN_TTL = 30 * 24 * 3600 * 1000;
@@ -221,6 +224,19 @@ export class Hub extends DurableObject {
   }
   publicUser(u: User) {
     return { userId: u.userId, name: u.name, avatar: u.avatar, isAdmin: u.userId === this.adminId, mustChangePassword: !!u.mustChangePassword };
+  }
+  /** What a person sees about themselves (never sent to friends). */
+  selfUser(u: User) {
+    return { ...this.publicUser(u), needsContact: u.userId !== this.adminId && (!u.regEmail || !u.mobile) };
+  }
+  /** Remembers the name of a phone when it becomes a registered phone. */
+  nameDevice(u: User, deviceId: string, label: string) {
+    if (deviceId.length < 8) return;
+    const names = { ...(u.deviceNames ?? {}) };
+    if (!names[deviceId]) names[deviceId] = { label, at: Date.now() };
+    const keep = new Set(u.trustedDevices ?? []);
+    for (const k of Object.keys(names)) if (!keep.has(k)) delete names[k];
+    u.deviceNames = names;
   }
   socketsOf(userId: string): WebSocket[] {
     return this.ctx.getWebSockets('u:' + userId);
@@ -458,6 +474,8 @@ export class Hub extends DurableObject {
       if (cleanName.length < 1 || cleanName.length > 40) return err('Name must be 1-40 characters', 400);
       const email = typeof body.email === 'string' ? body.email.trim().toLowerCase().slice(0, 120) : '';
       if (!EMAIL_RE.test(email)) return err('Please enter a valid email address', 400);
+      const mobile = cleanMobile(body.mobile);
+      if (!MOBILE_RE.test(mobile)) return err('Please enter a valid mobile number (10 digits or more)', 400);
       const terms = typeof body.terms === 'string' ? body.terms.slice(0, 20) : '';
       if (!terms) return err('Please agree to the Terms and conditions', 400);
       if (this.users[id]) return err('User ID already exists', 409);
@@ -466,19 +484,21 @@ export class Hub extends DurableObject {
         name: cleanName,
         avatar: cleanName.charAt(0).toUpperCase(),
         passwordHash: await hashPassword(password),
-        email,
+        regEmail: email,
+        mobile,
         terms: { version: terms, at: Date.now(), place: placeOf(req) },
         friends: [],
         createdAt: Date.now(),
         trustedDevices: deviceId.length >= 8 ? [deviceId] : [],
         loginLog: [{ at: Date.now(), label: deviceLabel(req.headers.get('user-agent') || ''), place: placeOf(req), ok: true, ...geoOf(req) }]
       };
+      this.nameDevice(user, deviceId, deviceLabel(req.headers.get('user-agent') || ''));
       this.users[id] = user;
       this.saveUser(user);
       this.syncAdminFriends();
       this.syncBroadcasts();
       if (id !== this.adminId && this.users[this.adminId]) this.emitTo([this.adminId], 'friend-added', this.friendView(user));
-      return json({ token: await signToken(this.secret, id), user: this.publicUser(user) });
+      return json({ token: await signToken(this.secret, id), user: this.selfUser(user) });
     }
 
     if (req.method === 'POST' && path === '/api/login') {
@@ -503,9 +523,10 @@ export class Hub extends DurableObject {
       const LOCKED_MSG = 'This ID is locked because someone tried to open it on a new device. Ask for a code from your registered phone, or contact the admin.';
       const signIn = async () => {
         if (!trusted.includes(deviceId)) user.trustedDevices = [...trusted, deviceId].slice(-3);
+        this.nameDevice(user, deviceId, label);
         log(true);
         this.saveUser(user);
-        return json({ token: await signToken(this.secret, user.userId), user: { ...this.publicUser(user), photoUrl: await this.photoUrlOf(user) } });
+        return json({ token: await signToken(this.secret, user.userId), user: { ...this.selfUser(user), photoUrl: await this.photoUrlOf(user) } });
       };
 
       // A login code from the admin works on any device, and that device becomes registered.
@@ -564,7 +585,7 @@ export class Hub extends DurableObject {
       }
       user.trustedDevices = [...(user.trustedDevices ?? []), p.deviceId].slice(-3);
       this.saveUser(user);
-      return json({ status: 'ok', token: await signToken(this.secret, user.userId), user: { ...this.publicUser(user), photoUrl: await this.photoUrlOf(user) } });
+      return json({ status: 'ok', token: await signToken(this.secret, user.userId), user: { ...this.selfUser(user), photoUrl: await this.photoUrlOf(user) } });
     }
 
     if (req.method === 'POST' && path === '/api/appeal') {
@@ -591,7 +612,7 @@ export class Hub extends DurableObject {
       const l = me.lock;
       if (!l) return json({ lock: null });
       const live = !!(l.code && l.codeExp && l.codeExp > Date.now() && (l.tries ?? 0) < CODE_TRIES);
-      return json({ lock: { at: l.at, label: l.label, place: l.place, requestedAt: l.requestedAt ?? null, code: live ? l.code : null, codeExp: live ? l.codeExp : null, expired: !!l.code && !live, hasEmail: !!me.email } });
+      return json({ lock: { at: l.at, label: l.label, place: l.place, requestedAt: l.requestedAt ?? null, code: live ? l.code : null, codeExp: live ? l.codeExp : null, expired: !!l.code && !live, hasEmail: !!me.regEmail } });
     }
     if (req.method === 'POST' && path === '/api/lock/request') {
       if (!this.rateLimit(req, path, 5, 60_000)) return err('Too many attempts, try again in a minute', 429);
@@ -599,15 +620,26 @@ export class Hub extends DurableObject {
       const email = typeof body.email === 'string' ? body.email.trim().toLowerCase().slice(0, 120) : '';
       if (email) {
         if (!EMAIL_RE.test(email)) return err('Please enter a valid email address', 400);
-        me.email = email;
+        me.regEmail = email;
       }
-      if (!me.email) return err('Please enter your email address first', 400);
+      if (!me.regEmail) return err('Please enter your email address first', 400);
       me.lock.requestedAt = Date.now();
       this.saveUser(me);
       if (this.users[this.adminId]) {
         this.emitTo([this.adminId], 'device-request', {});
         this.pushTo(this.adminId, { kind: 'message', title: 'Login code requested', body: `${me.name} (${me.userId}) asked for a login code.`, tag: 'security-admin' });
       }
+      return json({ ok: true });
+    }
+    if (req.method === 'POST' && path === '/api/contact') {
+      // Email and mobile, asked once from people who signed up before they were required.
+      const email = typeof body.email === 'string' ? body.email.trim().toLowerCase().slice(0, 120) : '';
+      const mobile = cleanMobile(body.mobile);
+      if (!EMAIL_RE.test(email)) return err('Please enter a valid email address', 400);
+      if (!MOBILE_RE.test(mobile)) return err('Please enter a valid mobile number (10 digits or more)', 400);
+      me.regEmail = email;
+      me.mobile = mobile;
+      this.saveUser(me);
       return json({ ok: true });
     }
     if (req.method === 'POST' && path === '/api/location') {
@@ -645,11 +677,13 @@ export class Hub extends DurableObject {
           .map(u => {
             const ok = [...(u.loginLog ?? [])].reverse().find(l => l.ok);
             return {
-              userId: u.userId, name: u.name, createdAt: u.createdAt, blocked: !!u.blocked, phone: u.phone ?? '', email: u.email ?? '',
+              userId: u.userId, name: u.name, createdAt: u.createdAt, blocked: !!u.blocked, phone: u.phone ?? '', email: u.regEmail ?? '', bizEmail: u.email ?? '',
               birthday: u.birthday ?? '', lastLogin: ok?.at ?? null, lastDevice: ok?.label ?? '', lastPlace: ok?.place ?? '',
               devices: (u.trustedDevices ?? []).length, waiting: !!(u.pendingDevice && u.pendingDevice.status === 'wait'), mustChange: !!u.mustChangePassword,
               lock: u.lock ? { at: u.lock.at, label: u.lock.label, place: u.lock.place, requestedAt: u.lock.requestedAt ?? null, sentAt: u.lock.sentAt ?? null } : null,
-              loc: u.loc ?? null
+              loc: u.loc ?? null,
+              mobile: u.mobile ?? '',
+              deviceList: (u.trustedDevices ?? []).map(d => u.deviceNames?.[d] ?? { label: 'Registered before names were saved', at: 0 })
             };
           })
           .sort((a, b) => b.createdAt - a.createdAt);
@@ -719,7 +753,7 @@ export class Hub extends DurableObject {
         this.saveUser(t);
         this.emitTo([t.userId], 'device-request', {});
         this.pushTo(t.userId, { kind: 'message', title: 'Your Kite login code is ready', body: 'Open Kite on this phone to see it.', tag: 'security' }, true);
-        return json({ code, expires: now + CODE_MS, email: t.email ?? '', phone: t.phone ?? '', name: t.name });
+        return json({ code, expires: now + CODE_MS, email: t.regEmail ?? '', phone: t.mobile || t.phone || '', name: t.name });
       }
       if (req.method === 'POST' && path === '/api/admin/reset-devices') {
         const t = typeof body.userId === 'string' ? this.users[body.userId.trim().toUpperCase()] : undefined;
@@ -732,7 +766,7 @@ export class Hub extends DurableObject {
       return err('Not found', 404);
     }
 
-    if (req.method === 'GET' && path === '/api/me') return json({ user: { ...this.publicUser(me), photoUrl: await this.photoUrlOf(me) } });
+    if (req.method === 'GET' && path === '/api/me') return json({ user: { ...this.selfUser(me), photoUrl: await this.photoUrlOf(me) } });
 
     if (req.method === 'GET' && path === '/api/friends') {
       const list = me.friends.map(id => this.users[id]).filter(Boolean);
