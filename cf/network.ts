@@ -407,24 +407,7 @@ export function networkRouter({ requireAuth, areFriends, isAdmin, io }: Deps) {
     const postIds = new Set(data.posts.map(p => p.id));
     purge(data.reports, r => r.reporterId === id || !postIds.has(r.postId));
     purge(data.shares, sh => sh.senderId === id || sh.recipientId === id, sh => addKey(sh.key));
-    // Groups: take the person out; a group left empty is removed with its messages.
-    for (const g of data.groups) {
-      if (!g.members.includes(id)) continue;
-      g.members = g.members.filter(x => x !== id);
-      delete g.joined[id];
-      if (g.ownerId === id && g.members.length) g.ownerId = g.members[0];
-      for (const f of g.members) io?.to(`user:${f}`).emit('group-updated', { groupId: g.id });
-    }
-    const emptyGroups = new Set(data.groups.filter(g => g.members.length === 0).map(g => g.id));
-    data.groups = data.groups.filter(g => !emptyGroups.has(g.id));
-    purge(
-      data.messages,
-      m => m.senderId === id || m.recipientId === id || emptyGroups.has(m.recipientId),
-      m => {
-        messageIndex.delete(m.id);
-        if (m.media && !m.media.gone) addKey(m.media.key);
-      }
-    );
+    purge(data.messages, m => m.senderId === id || m.recipientId === id, m => messageIndex.delete(m.id));
 
     const notify = new Set<string>(target.friends);
     for (const u of Object.values(data.users)) {
@@ -435,8 +418,6 @@ export function networkRouter({ requireAuth, areFriends, isAdmin, io }: Deps) {
       u.reqOut = (u.reqOut ?? []).filter(f => f !== id);
       u.hidden = (u.hidden ?? []).filter(f => f !== id);
       u.pinnedChats = (u.pinnedChats ?? []).filter(f => f !== id);
-      if (u.blockList) u.blockList = u.blockList.filter(f => f !== id);
-      if (u.reportedBy) u.reportedBy = u.reportedBy.filter(r => r.by !== id);
     }
     delete data.users[id];
     save();
