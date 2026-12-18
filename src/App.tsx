@@ -15,6 +15,7 @@ import NotificationGate from './NotificationGate.tsx';
 import LocationGate from './LocationGate.tsx';
 import ContactGate from './ContactGate.tsx';
 import { APP_VERSION } from './version.ts';
+import { startSettingsSync } from './settingsSync.ts';
 import { DeviceAlert, ForcePassword, OfficeAccounts } from './Security.tsx';
 import { downloadSharedFile, isIOS, sendFileToFriend, uploadBroadcastFile, type MediaConfig } from './media.ts';
 import { enableNotifications, notificationState, notify, playMessageSound, registerSW, startRinging, stopRinging, subscribePush, unlockAudioOnFirstTap } from './notify.ts';
@@ -226,6 +227,11 @@ function Messenger({ user, onLogout, onUserChange }: { user: User; onLogout: () 
     setWallpaperUrl(DEFAULT_WALLPAPER);
     refreshWallpaper();
   }, [selectedId, refreshWallpaper]);
+
+  // Personalise settings are kept with the account, so they come back after Safari wipes the phone's storage.
+  useEffect(() => {
+    void startSettingsSync();
+  }, []);
 
   useEffect(() => {
     unlockAudioOnFirstTap();
