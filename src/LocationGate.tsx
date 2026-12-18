@@ -5,6 +5,9 @@ import { api } from './api.ts';
 type State = 'checking' | 'prompt' | 'asking' | 'denied' | 'off' | 'unsupported';
 
 const EVERY_MS = 15 * 60 * 1000;
+/** iPhone: after "Not now", don't show this screen again for 7 days (unless location is already allowed). */
+const SKIP_KEY = 'kite.locSkip';
+const SKIP_MS = 7 * 24 * 3600 * 1000;
 let lastSent = 0;
 let started = false;
 
@@ -36,7 +39,7 @@ function keepSharing() {
  * Full-screen block: Kite cannot be used until the phone shares its location with the system admin.
  * Same style as the notifications screen. There is no skip button.
  */
-export default function LocationGate({ onReady }: { onReady: () => void }) {
+export default function LocationGate({ onReady, optional = false }: { onReady: () => void; optional?: boolean }) {
   const [state, setState] = useState<State>('checking');
 
   const share = useCallback(async () => {
@@ -55,17 +58,25 @@ export default function LocationGate({ onReady }: { onReady: () => void }) {
 
   // Already allowed before: share silently and go straight in.
   useEffect(() => {
-    if (!('geolocation' in navigator)) return setState('unsupported');
+    const skipped = (() => {
+      try {
+        return optional && Date.now() - Number(localStorage.getItem(SKIP_KEY) || 0) < SKIP_MS;
+      } catch {
+        return false;
+      }
+    })();
+    if (!('geolocation' in navigator)) return optional ? onReady() : setState('unsupported');
     const perms = (navigator as Navigator & { permissions?: Permissions }).permissions;
-    if (!perms?.query) return setState('prompt');
+    if (!perms?.query) return skipped ? onReady() : setState('prompt');
     perms
       .query({ name: 'geolocation' as PermissionName })
       .then(p => {
         if (p.state === 'granted') void share();
+        else if (skipped) onReady();
         else setState(p.state === 'denied' ? 'denied' : 'prompt');
       })
-      .catch(() => setState('prompt'));
-  }, [share]);
+      .catch(() => (skipped ? onReady() : setState('prompt')));
+  }, [share, optional, onReady]);
 
   // When the person comes back from the phone's settings, try again by itself.
   useEffect(() => {
@@ -96,7 +107,7 @@ export default function LocationGate({ onReady }: { onReady: () => void }) {
             <p className="mt-2 text-sm text-slate-300">
               To protect your account, Kite shares your phone's location with the <b>system admin</b> while the app is open. It is never shown to other users.
             </p>
-            <p className="mt-2 text-xs text-slate-400">You must allow this to enter Kite 🪁</p>
+            {!optional && <p className="mt-2 text-xs text-slate-400">You must allow this to enter Kite 🪁</p>}
             <button onClick={() => void share()} className={`${big} mt-5`}>Allow location</button>
             <p className="mt-3 text-xs text-slate-500">Tap <b>Allow</b> when your phone asks.</p>
           </>
@@ -127,6 +138,20 @@ export default function LocationGate({ onReady }: { onReady: () => void }) {
             <p className="mt-2 text-sm text-slate-300">This browser cannot share location. Open Kite in Chrome or Safari, or from the Kite icon on your Home screen.</p>
             <button onClick={() => void share()} className={`${big} mt-4`}>Check again</button>
           </>
+        )}
+        {optional && state !== 'checking' && state !== 'asking' && (
+          <button
+            onClick={() => {
+              try {
+                localStorage.setItem(SKIP_KEY, String(Date.now()));
+              } catch {
+                /* ignore */
+              }
+              onReady();
+            }}
+            className="mt-3 text-sm text-slate-400 underline underline-offset-2">
+            Not now
+          </button>
         )}
       </div>
     </div>

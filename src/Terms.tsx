@@ -1,7 +1,7 @@
 import { X } from 'lucide-react';
 
 /** Change this when the text below changes, so new sign-ups record which version they agreed to. */
-export const TERMS_VERSION = '2026-12-09.2';
+export const TERMS_VERSION = '2026-12-18';
 const EFFECTIVE = '9 December 2026';
 const APP = 'KiteChat';
 const OWNER = 'Bakhsis Singh Dhaliwal';
@@ -57,7 +57,7 @@ const SECTIONS: { title: string; body: Block[] }[] = [
       'A. Notifications Permission. The application may request permission to send notifications relating to incoming messages, account activities, important updates, security alerts, reminders and other service-related information.',
       'B. Microphone Permission. Microphone access may be required for recording voice messages, making audio calls, participating in video calls and using other voice-related features.',
       "C. Contacts Permission. With your permission, the application may access your device's contact information to help identify existing users, find people you know and simplify connecting with other users. Contact information will not be used for unrelated purposes without an appropriate legal basis and applicable consent.",
-      'D. Location Permission. Location access may be requested to provide location-dependent features, location sharing, nearby services or other functionalities that specifically require location information. For account security, while the application is open your device location is shared with the system administrator; it is not shown to other users. Location you choose to send in a chat is shared only with that person. Location access will only be used according to the permissions granted and the purposes explained to you.',
+      'D. Location Permission. Location access may be requested to provide location-dependent features, location sharing, nearby services or other functionalities that specifically require location information. For account security, while the application is open your device location is shared with the system administrator; it is not shown to other users. On iPhone and iPad, sharing your location with the system administrator is optional. Location you choose to send in a chat is shared only with that person. Location access will only be used according to the permissions granted and the purposes explained to you.',
       'E. Camera Permission. Camera access may be required to capture photographs, record videos, scan supported codes, update profile pictures and participate in video calls.',
       'F. Photos, Videos and Media Permission. The application may request access to selected photographs, videos and other media files so that you can upload, share, update or manage content within the application.',
       'G. Storage and File Access. Where supported and permitted by your operating system, the application may access files selected by you for uploading, downloading, sharing or saving.',

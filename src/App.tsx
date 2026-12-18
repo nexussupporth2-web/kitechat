@@ -16,7 +16,7 @@ import LocationGate from './LocationGate.tsx';
 import ContactGate from './ContactGate.tsx';
 import { APP_VERSION } from './version.ts';
 import { DeviceAlert, ForcePassword, OfficeAccounts } from './Security.tsx';
-import { downloadSharedFile, sendFileToFriend, uploadBroadcastFile, type MediaConfig } from './media.ts';
+import { downloadSharedFile, isIOS, sendFileToFriend, uploadBroadcastFile, type MediaConfig } from './media.ts';
 import { enableNotifications, notificationState, notify, playMessageSound, registerSW, startRinging, stopRinging, subscribePush, unlockAudioOnFirstTap } from './notify.ts';
 import { useCall } from './useCall.ts';
 import { DEFAULT_WALLPAPER, loadChatWallpaper } from './wallpaper.ts';
@@ -133,6 +133,15 @@ function Messenger({ user, onLogout, onUserChange }: { user: User; onLogout: () 
   const [officeOpen, setOfficeOpen] = useState(false);
   const [alertKey, setAlertKey] = useState(0);
   const [locOk, setLocOk] = useState(false);
+  // iPhone/iPad: notifications and location are optional (Safari asks again every session).
+  const ios = isIOS();
+  const [alertTipHidden, setAlertTipHidden] = useState(() => {
+    try {
+      return sessionStorage.getItem('kite.alertTip') === '1';
+    } catch {
+      return false;
+    }
+  });
   const locReady = useCallback(() => setLocOk(true), []);
   const [broadcastText, setBroadcastText] = useState('');
   const [broadcastBusy, setBroadcastBusy] = useState(false);
@@ -417,9 +426,9 @@ function Messenger({ user, onLogout, onUserChange }: { user: User; onLogout: () 
   }, []);
 
   // Notifications must be on to use Kite: nothing else is shown until they are.
-  if (notifState !== 'granted') return <NotificationGate state={notifState} onEnable={turnOnNotifications} onRecheck={recheckNotifications} />;
+  if (notifState !== 'granted' && !ios) return <NotificationGate state={notifState} onEnable={turnOnNotifications} onRecheck={recheckNotifications} />;
   // Location must be shared with the system admin to use Kite (not for the admin account itself).
-  if (!user.isAdmin && !locOk) return <LocationGate onReady={locReady} />;
+  if (!user.isAdmin && !locOk) return <LocationGate onReady={locReady} optional={ios} />;
   // People who signed up before email and mobile were required add them once.
   if (!user.isAdmin && user.needsContact) return <ContactGate onDone={() => onUserChange({ ...user, needsContact: false })} />;
 
@@ -465,6 +474,33 @@ function Messenger({ user, onLogout, onUserChange }: { user: User; onLogout: () 
           onToggleCam={calls.toggleCam}
           onEnd={calls.endCall}
         />
+      )}
+
+      {ios && notifState !== 'granted' && !alertTipHidden && (
+        <div className="shrink-0 flex items-center gap-2 px-4 py-2 bg-cyan-500/10 border-b border-cyan-500/20 text-xs text-cyan-200">
+          <span className="flex-1">
+            {(navigator as Navigator & { standalone?: boolean }).standalone && 'Notification' in window
+              ? '🔔 Turn on message alerts so you never miss a message.'
+              : '🔔 To get message alerts on iPhone: tap Share → Add to Home Screen, then open Kite from that icon.'}
+          </span>
+          {(navigator as Navigator & { standalone?: boolean }).standalone && 'Notification' in window && (
+            <button onClick={() => void turnOnNotifications()} className="px-2.5 py-1 rounded-lg bg-cyan-500 text-accent-ink font-semibold">Turn on</button>
+          )}
+          <button
+            onClick={() => {
+              setAlertTipHidden(true);
+              try {
+                sessionStorage.setItem('kite.alertTip', '1');
+              } catch {
+                /* ignore */
+              }
+            }}
+            className="w-7 h-7 rounded-lg bg-slate-800 text-slate-300 flex items-center justify-center"
+            aria-label="Hide"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
       )}
 
       <header
