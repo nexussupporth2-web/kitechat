@@ -15,7 +15,8 @@ export const THEMES: ThemeInfo[] = [
   { id: 'mint', name: 'Mint', bg: '#253e32', accent: '#86e8c4' },
   { id: 'sky', name: 'Sky', bg: '#25353e', accent: '#86c7e8' },
   { id: 'peach', name: 'Peach', bg: '#3e2d25', accent: '#e8ad86' },
-  { id: 'butter', name: 'Butter', bg: '#3e3725', accent: '#e8d086' }
+  { id: 'butter', name: 'Butter', bg: '#3e3725', accent: '#e8d086' },
+  { id: 'diary', name: 'Diary', bg: '#EEF3FF', accent: '#6C4DFF' }
 ];
 
 const KEY = 'kite-theme';

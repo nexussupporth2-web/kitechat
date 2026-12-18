@@ -322,6 +322,39 @@ html[data-theme="butter"] {
   }
 }
 
+/* theme: diary — the same light blue-purple look as My Smart Diary, whatever the phone setting */
+html[data-theme="diary"] {
+  color-scheme: light;
+  --color-accent-ink: #ffffff;
+  --color-white: #1e2a55;
+  --color-slate-50: #1e2a55;
+  --color-slate-100: #26336a;
+  --color-slate-200: #34427a;
+  --color-slate-300: #4a5790;
+  --color-slate-400: #5a6590;
+  --color-slate-500: #7d88b0;
+  --color-slate-600: #aeb8d8;
+  --color-slate-700: #d8e0f5;
+  --color-slate-800: #e3e9ff;
+  --color-slate-900: #f4f7ff;
+  --color-slate-950: #ffffff;
+  --color-cyan-300: #3d5afe;
+  --color-cyan-400: #2f4be0;
+  --color-cyan-500: #4b63ff;
+  --color-cyan-600: #6c4dff;
+  --color-indigo-400: #6c4dff;
+  --color-indigo-500: #9c6bff;
+  --color-indigo-600: #c04cfd;
+  --color-emerald-400: #1e9e57;
+  --color-emerald-500: #2fbf71;
+  --color-emerald-600: #27ae64;
+  --color-rose-400: #e53935;
+  --color-rose-500: #ef5350;
+  --color-rose-600: #e8505b;
+  --color-amber-400: #e8a53a;
+  --color-amber-500: #ffc94d;
+}
+
 html,
 body,
 #root {
