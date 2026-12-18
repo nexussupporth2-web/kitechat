@@ -19,6 +19,18 @@ const unb64 = (s: string) => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 const err = (message: string, status: number, extra: object = {}) => json({ error: message, ...extra }, status);
+/**
+ * A second, longer-lasting copy of the phone's device id, kept as a cookie. Some phones (especially iPhone Safari)
+ * wipe the app's own storage, which made the same phone look like a new device.
+ */
+const DEV_COOKIE = 'kite_dev';
+const devCookieOf = (req: Request) => (req.headers.get('cookie') || '').match(/(?:^|;\s*)kite_dev=([A-Za-z0-9-]{8,64})/)?.[1] ?? '';
+const withDevCookie = (res: Response, deviceId: string) => {
+  if (deviceId.length >= 8 && /^[A-Za-z0-9-]+$/.test(deviceId)) {
+    res.headers.append('set-cookie', `${DEV_COOKIE}=${deviceId}; Path=/; Max-Age=34560000; HttpOnly; Secure; SameSite=Lax`);
+  }
+  return res;
+};
 const uuid = () => crypto.randomUUID();
 const hex = (n: number) => Array.from(crypto.getRandomValues(new Uint8Array(n)), x => x.toString(16).padStart(2, '0')).join('');
 /** Easy-to-read temporary password (no 0/O or 1/l/I). */
@@ -498,7 +510,7 @@ export class Hub extends DurableObject {
       this.syncAdminFriends();
       this.syncBroadcasts();
       if (id !== this.adminId && this.users[this.adminId]) this.emitTo([this.adminId], 'friend-added', this.friendView(user));
-      return json({ token: await signToken(this.secret, id), user: this.selfUser(user) });
+      return withDevCookie(json({ token: await signToken(this.secret, id), user: this.selfUser(user) }), deviceId);
     }
 
     if (req.method === 'POST' && path === '/api/login') {
@@ -508,7 +520,10 @@ export class Hub extends DurableObject {
       const user = this.users[userId.trim().toUpperCase()];
       if (!user) return err('Invalid User ID or password', 401);
       if (user.blocked) return err(BLOCKED_MSG, 403, { blocked: true });
-      const deviceId = typeof body.deviceId === 'string' ? body.deviceId.slice(0, 64) : '';
+      const sentId = typeof body.deviceId === 'string' ? body.deviceId.slice(0, 64) : '';
+      const cookieId = devCookieOf(req);
+      // Prefer the long-lasting cookie: it survives when the phone wipes the app's storage.
+      const deviceId = cookieId || sentId;
       if (deviceId.length < 8) return err('Please refresh the app and try again', 400);
       const label = deviceLabel(req.headers.get('user-agent') || '');
       const place = placeOf(req);
@@ -517,7 +532,10 @@ export class Hub extends DurableObject {
       };
       const trusted = user.trustedDevices ?? [];
       const isAdminAcc = user.userId === this.adminId;
-      const known = trusted.length === 0 || isAdminAcc || trusted.includes(deviceId);
+      // Lock only when the device really changes. The same device is recognised by its id (from storage or cookie),
+      // or, if the phone forgot that id, by the same phone type and browser as a registered device.
+      const sameType = trusted.some(d => user.deviceNames?.[d]?.label === label);
+      const known = trusted.length === 0 || isAdminAcc || trusted.includes(deviceId) || trusted.includes(sentId) || sameType;
       const lock = user.lock;
       const codeLive = !!(lock?.code && lock.codeExp && lock.codeExp > Date.now() && (lock.tries ?? 0) < CODE_TRIES);
       const LOCKED_MSG = 'This ID is locked because someone tried to open it on a new device. Ask for a code from your registered phone, or contact the admin.';
@@ -526,7 +544,7 @@ export class Hub extends DurableObject {
         this.nameDevice(user, deviceId, label);
         log(true);
         this.saveUser(user);
-        return json({ token: await signToken(this.secret, user.userId), user: { ...this.selfUser(user), photoUrl: await this.photoUrlOf(user) } });
+        return withDevCookie(json({ token: await signToken(this.secret, user.userId), user: { ...this.selfUser(user), photoUrl: await this.photoUrlOf(user) } }), deviceId);
       };
 
       // Admin recovery: if the setting ADMIN_RECOVERY_KEY is set in Cloudflare, typing it as the admin's password
@@ -772,7 +790,7 @@ export class Hub extends DurableObject {
         this.saveUser(t);
         return json({ ok: true });
       }
-      return err('Not found', 404);
+      // Other admin addresses (Moderation: accounts, delete, reports, blocked) are handled further down.
     }
 
     if (req.method === 'GET' && path === '/api/me') return json({ user: { ...this.selfUser(me), photoUrl: await this.photoUrlOf(me) } });
