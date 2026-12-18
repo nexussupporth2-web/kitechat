@@ -4,6 +4,7 @@ import { ArrowLeft, Bold, Code, Copy, CornerUpLeft, Download, FileText, Forward,
 import Avatar from './Avatar.tsx';
 import KiteIcon from './KiteIcon.tsx';
 import { api, formatBytes } from './api.ts';
+import { isIOS, isPhotoFile, shareBlob, shareViewUrl } from './media.ts';
 import { formatMessage } from './format.tsx';
 import { loadWallOpacity, onWallOpacityChange, wallpaperBackground } from './wallpaper.ts';
 import { LANGUAGES, getChatLang, setChatLang, translateText } from './translate.ts';
@@ -49,6 +50,44 @@ interface Props {
   /** Contact cards: open the chat with this person, or send them a friend request. */
   onOpenContact?: (userId: string) => void;
   onAddContact?: (userId: string) => Promise<string | null>;
+}
+
+/** A photo sent in the chat, shown as a picture. Tap to open it full screen. */
+function PhotoPreview({ id, onOpen }: { id: string; onOpen: (url: string) => void }) {
+  const [url, setUrl] = useState<string | null>(null);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    let live = true;
+    shareViewUrl(id)
+      .then(v => {
+        if (!live) return;
+        setUrl(v.url);
+        // On iPhone, get the photo ready now so Save opens the share sheet on the first tap.
+        if (isIOS()) void shareBlob(id).catch(() => {});
+      })
+      .catch(() => live && setFailed(true));
+    return () => {
+      live = false;
+    };
+  }, [id]);
+  if (failed) return null;
+  return (
+    <button
+      type="button"
+      onClick={e => {
+        e.stopPropagation();
+        if (url) onOpen(url);
+      }}
+      className="block mb-2 overflow-hidden rounded-xl bg-slate-900/70 border border-slate-700"
+      aria-label="Open photo"
+    >
+      {url ? (
+        <img src={url} alt="" loading="lazy" onError={() => setFailed(true)} className="block max-w-[15rem] max-h-[20rem] w-auto h-auto object-cover" />
+      ) : (
+        <div className="w-[15rem] h-40 flex items-center justify-center text-[11px] text-slate-400">Loading photo…</div>
+      )}
+    </button>
+  );
 }
 
 export default function Chat({ me, friend, messages, friendTyping, callDisabled, callHint, filesEnabled, onSendFile, onDownload, onSend, onEdit, onDelete, onForward, forwardTargets, onTyping, onReact, onPin, onCall, onBack, onOpenProfile, wallpaperUrl, readOnly, onOpenContact, onAddContact }: Props) {
@@ -143,6 +182,7 @@ export default function Chat({ me, friend, messages, friendTyping, callDisabled,
       setDownloading(null);
     }
   };
+  const [viewing, setViewing] = useState<{ id: string; url: string } | null>(null);
   const [pickerFor, setPickerFor] = useState<string | null>(null);
   const [pickerTop, setPickerTop] = useState(80);
   // Long-press menu: Copy, Reply, Forward, Edit, Delete.
@@ -478,6 +518,9 @@ export default function Chat({ me, friend, messages, friendTyping, callDisabled,
                     )}
                     {msg.deleted && <div className="italic opacity-60 text-base">🚫 This message was deleted</div>}
                     {msg.file?.permanent && msg.message && <div className="mb-2 break-words">{formatMessage(msg.message)}</div>}
+                    {!msg.deleted && msg.file && !msg.file.gone && !msg.file.permanent && isPhotoFile(msg.file) && (
+                      <PhotoPreview id={msg.file.id} onOpen={url => setViewing({ id: msg.file!.id, url })} />
+                    )}
                     {msg.deleted ? null : msg.file ? (
                       <div className="flex items-center gap-3 min-w-[12rem] text-sm rounded-xl border border-slate-700 bg-slate-900/70 px-3 py-2 text-slate-200">
                         <FileText className="w-8 h-8 shrink-0 opacity-80" />
@@ -486,9 +529,9 @@ export default function Chat({ me, friend, messages, friendTyping, callDisabled,
                           <div className="text-[11px] opacity-70">{formatBytes(msg.file.size)}</div>
                         </div>
                         {msg.file.gone ? (
-                          <span className="text-[11px] opacity-70 shrink-0">{mine ? 'Delivered' : 'Deleted'}</span>
+                          <span className="text-[11px] opacity-70 shrink-0">No longer available</span>
                         ) : mine && !msg.file.permanent ? (
-                          <span className="text-[11px] opacity-70 shrink-0">Waiting…</span>
+                          <span className="text-[11px] opacity-70 shrink-0">{msg.file.opened ? 'Opened' : 'Waiting…'}</span>
                         ) : (
                           <button
                             onClick={e => {
@@ -810,6 +853,29 @@ export default function Chat({ me, friend, messages, friendTyping, callDisabled,
               {plusBusy ? 'Checking…' : 'Send contact'}
             </button>
           </form>
+        </div>
+      )}
+      {viewing && (
+        <div className="fixed inset-0 z-[70] bg-black/95 flex flex-col" onClick={() => setViewing(null)}>
+          <div className="flex items-center justify-end gap-2 p-3 shrink-0" onClick={e => e.stopPropagation()}>
+            {messages.some(m => m.file?.id === viewing.id && m.senderId !== me) && (
+              <button
+                onClick={() => void download(viewing.id)}
+                disabled={downloading === viewing.id}
+                className="h-10 px-4 rounded-xl bg-cyan-500 disabled:opacity-60 text-accent-ink text-sm font-semibold flex items-center gap-1"
+              >
+                <Download className="w-4 h-4" />
+                {downloading === viewing.id ? 'Saving…' : 'Save'}
+              </button>
+            )}
+            <button onClick={() => setViewing(null)} className="w-10 h-10 rounded-xl bg-slate-800 text-white flex items-center justify-center" aria-label="Close">
+              <X className="w-5 h-5" />
+            </button>
+          </div>
+          <div className="flex-1 min-h-0 flex items-center justify-center p-2">
+            <img src={viewing.url} alt="" className="max-w-full max-h-full object-contain" onClick={e => e.stopPropagation()} />
+          </div>
+          {fileError && <p role="alert" className="pb-4 text-center text-xs text-amber-300">{fileError}</p>}
         </div>
       )}
       {cardNote && <div role="status" className="fixed bottom-24 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-full bg-slate-800 border border-slate-700 text-xs text-white">{cardNote}</div>}

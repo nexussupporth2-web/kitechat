@@ -29,7 +29,7 @@ export interface ChatMessage {
   timestamp: number;
   status: MsgStatus;
   reactions: Record<string, string>;
-  file?: { id: string; name: string; size: number; gone: boolean; permanent?: boolean };
+  file?: { id: string; name: string; size: number; gone: boolean; permanent?: boolean; mime?: string; opened?: boolean };
   broadcast?: boolean;
   pinned?: boolean;
   replyTo?: { id: string; senderId: string; text: string };

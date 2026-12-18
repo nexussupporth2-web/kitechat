@@ -74,7 +74,71 @@ function extensionFor(mime: string, fallbackName: string) {
 }
 
 /** Download a shared file, save it to the device, then tell the server to delete it from storage. */
+/** True for photos, by file type or (older messages) by the file name. */
+export const isPhotoFile = (f: { mime?: string; name: string }) =>
+  f.mime ? /^image\/(jpeg|png|webp|gif|heic|heif|avif)$/i.test(f.mime) : /\.(jpe?g|png|webp|gif|heic|heif|avif)$/i.test(f.name);
+
+/** iPhone / iPad (newer iPads say "Macintosh" but have a touch screen). */
+export const isIOS = () => /iPhone|iPad|iPod/i.test(navigator.userAgent) || (/Macintosh/i.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+
+const viewUrls = new Map<string, { url: string; name: string; mime: string; until: number }>();
+const blobs = new Map<string, Blob>();
+
+/** A short-lived link that shows a shared file inside the app (used for photo previews). */
+export async function shareViewUrl(id: string) {
+  const hit = viewUrls.get(id);
+  if (hit && hit.until > Date.now()) return hit;
+  const r = await api<{ url: string; name: string; mime?: string }>(`/api/shares/${id}/url?view=1`);
+  const v = { url: r.url, name: r.name, mime: r.mime || '', until: Date.now() + 8 * 60 * 1000 };
+  viewUrls.set(id, v);
+  return v;
+}
+
+/** Downloads the shared file once and keeps it in memory, so "Save" on iPhone can open the share sheet at once. */
+export async function shareBlob(id: string) {
+  const hit = blobs.get(id);
+  if (hit) return hit;
+  const v = await shareViewUrl(id);
+  const res = await fetch(v.url);
+  if (!res.ok) throw new Error('Download failed');
+  const blob = await res.blob();
+  blobs.set(id, blob);
+  return blob;
+}
+
+/** Thrown on iPhone when the photo was still loading: the next tap on Save opens the share sheet straight away. */
+export const TAP_AGAIN = 'Your photo is ready. Tap Save again to put it in Photos.';
+
 export async function downloadSharedFile(id: string) {
+  // iPhone: open the share sheet ("Save Image" puts it in Photos) instead of a download that lands in Files.
+  if (!id.startsWith('bc:') && isIOS() && 'share' in navigator) {
+    const ready = blobs.has(id);
+    const blob = await shareBlob(id);
+    const v = await shareViewUrl(id);
+    const file = new File([blob], v.name, { type: blob.type || v.mime || 'application/octet-stream' });
+    if (navigator.canShare?.({ files: [file] })) {
+      try {
+        await navigator.share({ files: [file] });
+        await api(`/api/shares/${id}/done`, {}).catch(() => {});
+        return;
+      } catch (e) {
+        const n = (e as DOMException)?.name;
+        if (n === 'AbortError') return; // they closed the share sheet
+        if (n === 'NotAllowedError' && !ready) throw new Error(TAP_AGAIN);
+      }
+    }
+    // Share sheet not available: open the file in a new tab, where it can be saved with a long press.
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.target = '_blank';
+    a.rel = 'noopener';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 60_000);
+    await api(`/api/shares/${id}/done`, {}).catch(() => {});
+    return;
+  }
   // Broadcast attachments (id starts with "bc:") stay available, so nothing is deleted afterwards.
   const permanent = id.startsWith('bc:');
   const { url, name } = await api<{ url: string; name: string }>(permanent ? `/api/broadcast/file/${id.slice(3)}` : `/api/shares/${id}/url`);
