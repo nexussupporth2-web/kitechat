@@ -101,10 +101,14 @@ export interface FileInfo {
   id: string;
   name: string;
   size: number;
-  /** True once the file has been downloaded (and deleted) or has expired. */
+  /** True once the file has expired (30 days) or the sender removed it. */
   gone: boolean;
   /** Broadcast attachments stay available (they are not deleted after one download). */
   permanent?: boolean;
+  /** File type, e.g. image/jpeg, so photos can be shown in the chat. */
+  mime?: string;
+  /** True once the receiver has opened or saved it. */
+  opened?: boolean;
 }
 
 export interface Message {
@@ -181,6 +185,8 @@ export interface Share {
   key: string;
   messageId: string;
   createdAt: number;
+  /** True once the receiver has opened or saved it. */
+  picked?: boolean;
 }
 
 interface Data {
