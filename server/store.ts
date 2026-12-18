@@ -64,6 +64,8 @@ export interface User {
   hidden?: string[];
   /** Chats this user pinned to the top of their chat list (up to 3, in pin order). */
   pinnedChats?: string[];
+  /** This person's own settings for each chat (by friend's User ID). */
+  chatPrefs?: Record<string, ChatPrefs>;
   /** Friend requests: people who asked to become friends with me, and people I asked. */
   reqIn?: string[];
   reqOut?: string[];
@@ -96,6 +98,19 @@ export interface User {
 }
 
 export type MsgStatus = 'sent' | 'received' | 'read';
+
+/** One person's settings for one chat. Only they see these. */
+export interface ChatPrefs {
+  archived?: boolean;
+  /** "Delete → Hide": the chat leaves the list until a newer message arrives. */
+  hiddenAt?: number;
+  /** "Clear chat": messages up to this time are no longer shown to this person. */
+  clearedAt?: number;
+  /** Messages arrive with no sound or alert. */
+  silent?: boolean;
+  /** Calls show on screen but do not ring. */
+  muteCalls?: boolean;
+}
 
 export interface FileInfo {
   id: string;
