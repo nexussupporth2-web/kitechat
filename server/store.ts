@@ -64,6 +64,8 @@ export interface User {
   hidden?: string[];
   /** Chats this user pinned to the top of their chat list (up to 3, in pin order). */
   pinnedChats?: string[];
+  /** Personalise settings (theme, fonts, sounds, message colours…), kept with the account so they survive phone restarts. */
+  settings?: Record<string, string>;
   /** This person's own settings for each chat (by friend's User ID). */
   chatPrefs?: Record<string, ChatPrefs>;
   /** Friend requests: people who asked to become friends with me, and people I asked. */
