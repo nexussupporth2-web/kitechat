@@ -959,6 +959,18 @@ export class Hub extends DurableObject {
       }
     }
 
+    if (req.method === 'GET' && path === '/api/settings') return json({ settings: me.settings ?? {} });
+    if (req.method === 'POST' && path === '/api/settings') {
+      // Personalise settings from the phone. Only small "kite-…" values are kept, never login details.
+      const inp = body.settings && typeof body.settings === 'object' ? (body.settings as Record<string, unknown>) : {};
+      const out: Record<string, string> = {};
+      for (const [k, v] of Object.entries(inp).slice(0, 60)) {
+        if (/^kite-[a-z0-9-]{1,80}$/i.test(k) && typeof v === 'string' && v.length <= 4000) out[k] = v;
+      }
+      me.settings = out;
+      this.saveUser(me);
+      return json({ ok: true });
+    }
     if (req.method === 'POST' && path === '/api/chats/prefs') {
       // Long-press menu: Clear, Hide, Archive, Silent notice, Mute calls. Only changes things for this person.
       const friendId = typeof body.friendId === 'string' ? body.friendId : '';
