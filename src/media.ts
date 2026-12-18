@@ -78,6 +78,10 @@ function extensionFor(mime: string, fallbackName: string) {
 export const isPhotoFile = (f: { mime?: string; name: string }) =>
   f.mime ? /^image\/(jpeg|png|webp|gif|heic|heif|avif)$/i.test(f.mime) : /\.(jpe?g|png|webp|gif|heic|heif|avif)$/i.test(f.name);
 
+/** True for videos, by file type or (older messages) by the file name. */
+export const isVideoFile = (f: { mime?: string; name: string }) =>
+  f.mime ? /^video\//i.test(f.mime) : /\.(mp4|m4v|mov|webm)$/i.test(f.name);
+
 /** iPhone / iPad (newer iPads say "Macintosh" but have a touch screen). */
 export const isIOS = () => /iPhone|iPad|iPod/i.test(navigator.userAgent) || (/Macintosh/i.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
 

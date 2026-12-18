@@ -4,7 +4,7 @@ import { ArrowLeft, Bold, Code, Copy, CornerUpLeft, Download, FileText, Forward,
 import Avatar from './Avatar.tsx';
 import KiteIcon from './KiteIcon.tsx';
 import { api, formatBytes } from './api.ts';
-import { isIOS, isPhotoFile, shareBlob, shareViewUrl } from './media.ts';
+import { isIOS, isPhotoFile, isVideoFile, shareBlob, shareViewUrl } from './media.ts';
 import { formatMessage } from './format.tsx';
 import { loadWallOpacity, onWallOpacityChange, wallpaperBackground } from './wallpaper.ts';
 import { LANGUAGES, getChatLang, setChatLang, translateText } from './translate.ts';
@@ -86,6 +86,45 @@ function PhotoPreview({ id, onOpen }: { id: string; onOpen: (url: string) => voi
       ) : (
         <div className="w-[15rem] h-40 flex items-center justify-center text-[11px] text-slate-400">Loading photo…</div>
       )}
+    </button>
+  );
+}
+
+/**
+ * A video sent in the chat: shows its first frame with a play button. Only the first frame is loaded here;
+ * the full video downloads when it is tapped and plays full screen.
+ */
+function VideoPreview({ id, onOpen }: { id: string; onOpen: (url: string) => void }) {
+  const [url, setUrl] = useState<string | null>(null);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    let live = true;
+    shareViewUrl(id)
+      .then(v => live && setUrl(v.url))
+      .catch(() => live && setFailed(true));
+    return () => {
+      live = false;
+    };
+  }, [id]);
+  if (failed) return null;
+  return (
+    <button
+      type="button"
+      onClick={e => {
+        e.stopPropagation();
+        if (url) onOpen(url);
+      }}
+      className="relative block mb-2 overflow-hidden rounded-xl bg-slate-900/70 border border-slate-700 w-[15rem] h-40"
+      aria-label="Play video"
+    >
+      {url && (
+        // "#t=0.1" makes iPhones show the first frame instead of a black box.
+        <video src={`${url}#t=0.1`} preload="metadata" muted playsInline onError={() => setFailed(true)} className="absolute inset-0 w-full h-full object-cover pointer-events-none" />
+      )}
+      <span className="absolute inset-0 flex items-center justify-center">
+        <span className="w-14 h-14 rounded-full bg-black/60 border border-white/40 flex items-center justify-center text-white text-2xl pl-1">▶</span>
+      </span>
+      {!url && <span className="absolute bottom-2 left-0 right-0 text-center text-[11px] text-slate-400">Loading video…</span>}
     </button>
   );
 }
@@ -182,7 +221,7 @@ export default function Chat({ me, friend, messages, friendTyping, callDisabled,
       setDownloading(null);
     }
   };
-  const [viewing, setViewing] = useState<{ id: string; url: string } | null>(null);
+  const [viewing, setViewing] = useState<{ id: string; url: string; video?: boolean } | null>(null);
   const [pickerFor, setPickerFor] = useState<string | null>(null);
   const [pickerTop, setPickerTop] = useState(80);
   // Long-press menu: Copy, Reply, Forward, Edit, Delete.
@@ -520,6 +559,9 @@ export default function Chat({ me, friend, messages, friendTyping, callDisabled,
                     {msg.file?.permanent && msg.message && <div className="mb-2 break-words">{formatMessage(msg.message)}</div>}
                     {!msg.deleted && msg.file && !msg.file.gone && !msg.file.permanent && isPhotoFile(msg.file) && (
                       <PhotoPreview id={msg.file.id} onOpen={url => setViewing({ id: msg.file!.id, url })} />
+                    )}
+                    {!msg.deleted && msg.file && !msg.file.gone && !msg.file.permanent && isVideoFile(msg.file) && (
+                      <VideoPreview id={msg.file.id} onOpen={url => setViewing({ id: msg.file!.id, url, video: true })} />
                     )}
                     {msg.deleted ? null : msg.file ? (
                       <div className="flex items-center gap-3 min-w-[12rem] text-sm rounded-xl border border-slate-700 bg-slate-900/70 px-3 py-2 text-slate-200">
@@ -873,7 +915,11 @@ export default function Chat({ me, friend, messages, friendTyping, callDisabled,
             </button>
           </div>
           <div className="flex-1 min-h-0 flex items-center justify-center p-2">
-            <img src={viewing.url} alt="" className="max-w-full max-h-full object-contain" onClick={e => e.stopPropagation()} />
+            {viewing.video ? (
+              <video src={viewing.url} controls autoPlay playsInline className="max-w-full max-h-full" onClick={e => e.stopPropagation()} />
+            ) : (
+              <img src={viewing.url} alt="" className="max-w-full max-h-full object-contain" onClick={e => e.stopPropagation()} />
+            )}
           </div>
           {fileError && <p role="alert" className="pb-4 text-center text-xs text-amber-300">{fileError}</p>}
         </div>
