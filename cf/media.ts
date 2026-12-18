@@ -19,7 +19,7 @@ const LINK_SECONDS = 60 * 60;
 export const LIMITS = {
   story: { imageBytes: 1 * MB, videoBytes: 15 * MB, audioBytes: 5 * MB, maxMediaSec: 30, ttlMs: 24 * HOUR },
   reel: { videoBytes: 15 * MB, maxVideoSec: 30 },
-  share: { bytes: 50 * MB, mediaOriginalBytes: 300 * MB, pendingPerSender: 5, ttlMs: 24 * HOUR },
+  share: { bytes: 50 * MB, mediaOriginalBytes: 300 * MB, pendingPerSender: 5, ttlMs: 30 * 24 * HOUR },
   wallpaperBytes: 1 * MB,
   avatarBytes: 500 * 1024,
   coverBytes: 800 * 1024,
@@ -62,6 +62,18 @@ export function mediaRouter({ io, requireAuth, areFriends, isOnline, notifyOffli
   const usedBytes = (userId: string) => data.posts.filter(p => p.ownerId === userId).reduce((s, p) => s + p.size, 0);
 
   const emitMessage = (msg: Message) => io.to(`user:${msg.senderId}`).to(`user:${msg.recipientId}`).emit('message-updated', msg);
+
+  /** The receiver has opened or saved the file: it stops counting towards the sender's limit of files waiting. */
+  function markPicked(share: Share) {
+    if (share.picked) return;
+    share.picked = true;
+    const msg = messageIndex.get(share.messageId);
+    if (msg?.file) {
+      msg.file.opened = true;
+      emitMessage(msg);
+    }
+    save();
+  }
 
   /** Delete a share's file and mark its chat message as gone. */
   async function closeShare(share: Share) {
@@ -151,7 +163,7 @@ export function mediaRouter({ io, requireAuth, areFriends, isOnline, notifyOffli
         return res.status(400).json({ error: 'You can only send files to friends' });
       }
       if (size > LIMITS.share.bytes) return res.status(400).json({ error: `Too large. Files can be up to ${LIMITS.share.bytes / MB} MB` });
-      if (data.shares.filter(s => s.senderId === me.userId).length >= LIMITS.share.pendingPerSender) {
+      if (data.shares.filter(s => s.senderId === me.userId && !s.picked).length >= LIMITS.share.pendingPerSender) {
         return res.status(429).json({ error: 'You have too many files waiting to be downloaded' });
       }
       key = `shares/${me.userId}/${crypto.randomUUID()}`;
@@ -688,7 +700,7 @@ export function mediaRouter({ io, requireAuth, areFriends, isOnline, notifyOffli
         timestamp: Date.now(),
         status: isOnline(recipientId) ? 'received' : 'sent',
         reactions: {},
-        file: { id, name: fileName, size: info.size, gone: false }
+        file: { id, name: fileName, size: info.size, gone: false, mime: info.type }
       };
       data.shares.push({
         id,
@@ -714,9 +726,13 @@ export function mediaRouter({ io, requireAuth, areFriends, isOnline, notifyOffli
   router.get('/shares/:id/url', requireAuth, needStorage, async (req, res) => {
     const me = res.locals.user as User;
     const share = data.shares.find(s => s.id === req.params.id);
-    if (!share || share.recipientId !== me.userId) return res.status(404).json({ error: 'This file is no longer available' });
+    // Both people in the chat can open the file (the sender too, to see the photo they sent).
+    if (!share || (share.recipientId !== me.userId && share.senderId !== me.userId)) return res.status(404).json({ error: 'This file is no longer available' });
+    // ?view=1 opens it in the app (photo preview) instead of forcing a download.
+    const view = String((req.query as any)?.view ?? '') === '1';
     try {
-      res.json({ url: await signGet(share.key, { expiresIn: 600, downloadName: share.name }), name: share.name });
+      if (share.recipientId === me.userId) markPicked(share);
+      res.json({ url: await signGet(share.key, view ? { expiresIn: 600 } : { expiresIn: 600, downloadName: share.name }), name: share.name, mime: share.mime });
     } catch (e) {
       console.error('share url failed', e);
       res.status(500).json({ error: 'Could not prepare the download' });
@@ -730,7 +746,9 @@ export function mediaRouter({ io, requireAuth, areFriends, isOnline, notifyOffli
     if (!share || (share.recipientId !== me.userId && share.senderId !== me.userId)) {
       return res.status(404).json({ error: 'Not found' });
     }
-    await closeShare(share);
+    // The receiver saving it no longer deletes it: files stay for 30 days. Only the sender can remove it early.
+    if (share.senderId === me.userId) await closeShare(share);
+    else markPicked(share);
     res.json({ ok: true });
   });
 
