@@ -534,7 +534,10 @@ export class Hub extends DurableObject {
       const isAdminAcc = user.userId === this.adminId;
       // Lock only when the device really changes. The same device is recognised by its id (from storage or cookie),
       // or, if the phone forgot that id, by the same phone type and browser as a registered device.
-      const sameType = trusted.some(d => user.deviceNames?.[d]?.label === label);
+      // On iPhone/iPad, Safari, the Home Screen app and other browsers all run on the same phone engine:
+      // treat them as one device type, so moving between them never locks the ID.
+      const family = (l: string) => (l.startsWith('iPhone/iPad') ? 'iPhone/iPad' : l);
+      const sameType = trusted.some(d => { const n = user.deviceNames?.[d]?.label; return !!n && family(n) === family(label); });
       const known = trusted.length === 0 || isAdminAcc || trusted.includes(deviceId) || trusted.includes(sentId) || sameType;
       const lock = user.lock;
       const codeLive = !!(lock?.code && lock.codeExp && lock.codeExp > Date.now() && (lock.tries ?? 0) < CODE_TRIES);
