@@ -176,7 +176,7 @@ export class Hub extends DurableObject {
         areFriends,
         isOnline: (id: string) => this.isOnline(id),
         notifyOffline: (recipientId: string, senderId: string) => {
-          if (!this.isOnline(recipientId)) this.pushTo(recipientId, { kind: 'message', title: this.users[senderId]?.name ?? 'KiteChat', body: 'Sent you a file', tag: 'msg-' + senderId });
+          if (!this.isOnline(recipientId)) this.pushTo(recipientId, { kind: 'message', title: this.users[senderId]?.name ?? 'KiteChat', body: 'Sent you a file', tag: 'msg-' + senderId, silent: !!this.prefOf(recipientId, senderId).silent });
         }
       });
       const friends = friendsRouter({ io, requireAuth, friendView: (u: User) => this.friendView(u), photoUrl: (u: User) => this.photoUrlOf(u) });
@@ -187,7 +187,7 @@ export class Hub extends DurableObject {
   }
 
   /** Sends a closed-app notification to every phone this person has allowed notifications on. */
-  pushTo(userId: string, message: { kind: 'message' | 'call'; title: string; body: string; tag: string }, urgent = false) {
+  pushTo(userId: string, message: { kind: 'message' | 'call'; title: string; body: string; tag: string; silent?: boolean }, urgent = false) {
     const u = this.users[userId];
     const v = this.vapid;
     if (!u?.pushSubs?.length || !v) return;
@@ -230,6 +230,10 @@ export class Hub extends DurableObject {
   }
   saveMsg(_m: Message) {
     save();
+  }
+  /** One person's settings for their chat with a friend. */
+  prefOf(userId: string, friendId: string) {
+    return this.users[userId]?.chatPrefs?.[friendId] ?? {};
   }
   messagesFor(userId: string, limit = 1000): Message[] {
     return storeMessagesFor(userId, limit);
@@ -805,7 +809,7 @@ export class Hub extends DurableObject {
           list.map(async u =>
             u.userId === this.adminId && me.userId !== this.adminId
               ? { ...this.friendView(u), name: 'System Broadcast', avatar: '📢', photoUrl: null }
-              : { ...this.friendView(u), photoUrl: await this.photoUrlOf(u), pinOrder: (me.pinnedChats ?? []).indexOf(u.userId) }
+              : { ...this.friendView(u), photoUrl: await this.photoUrlOf(u), pinOrder: (me.pinnedChats ?? []).indexOf(u.userId), prefs: me.chatPrefs?.[u.userId] ?? {} }
           )
         )
       });
@@ -825,7 +829,17 @@ export class Hub extends DurableObject {
       return json({ friend: { ...this.friendView(target), photoUrl: await this.photoUrlOf(target) } });
     }
 
-    if (req.method === 'GET' && path === '/api/messages') return json({ messages: this.messagesFor(me.userId) });
+    if (req.method === 'GET' && path === '/api/messages') {
+      // "Clear chat": leave out messages up to the time this person cleared that chat.
+      const prefs = me.chatPrefs ?? {};
+      return json({
+        messages: this.messagesFor(me.userId).filter(m => {
+          const other = m.senderId === me.userId ? m.recipientId : m.senderId;
+          const cut = prefs[other]?.clearedAt;
+          return !cut || m.timestamp > cut;
+        })
+      });
+    }
 
     if (req.method === 'GET' && path === '/api/push/key') return json({ key: this.vapid?.pub ?? null });
     if (req.method === 'POST' && path === '/api/translate') {
@@ -945,6 +959,36 @@ export class Hub extends DurableObject {
       }
     }
 
+    if (req.method === 'POST' && path === '/api/chats/prefs') {
+      // Long-press menu: Clear, Hide, Archive, Silent notice, Mute calls. Only changes things for this person.
+      const friendId = typeof body.friendId === 'string' ? body.friendId : '';
+      if (!this.users[friendId] || !me.friends.includes(friendId)) return err('Invalid chat', 400);
+      const cur = { ...(me.chatPrefs?.[friendId] ?? {}) };
+      if (typeof body.archived === 'boolean') cur.archived = body.archived || undefined;
+      if (typeof body.silent === 'boolean') cur.silent = body.silent || undefined;
+      if (typeof body.muteCalls === 'boolean') cur.muteCalls = body.muteCalls || undefined;
+      if (body.clear === true) cur.clearedAt = Date.now();
+      if (body.hide === true) cur.hiddenAt = Date.now();
+      if (body.hide === false) cur.hiddenAt = undefined;
+      me.chatPrefs = { ...(me.chatPrefs ?? {}), [friendId]: cur };
+      this.saveUser(me);
+      return json({ ok: true, prefs: cur });
+    }
+    if (req.method === 'POST' && path === '/api/chats/unfriend') {
+      const friendId = typeof body.friendId === 'string' ? body.friendId : '';
+      const other = this.users[friendId];
+      if (!other || friendId === this.adminId || !me.friends.includes(friendId)) return err('Invalid chat', 400);
+      me.friends = me.friends.filter(id => id !== friendId);
+      other.friends = other.friends.filter(id => id !== me.userId);
+      me.pinnedChats = (me.pinnedChats ?? []).filter(id => id !== friendId);
+      other.pinnedChats = (other.pinnedChats ?? []).filter(id => id !== me.userId);
+      if (me.chatPrefs?.[friendId]) delete me.chatPrefs[friendId];
+      this.saveUser(me);
+      this.saveUser(other);
+      this.emitTo([me.userId], 'friend-removed', { userId: friendId });
+      this.emitTo([friendId], 'friend-removed', { userId: me.userId });
+      return json({ ok: true });
+    }
     if (req.method === 'POST' && path === '/api/chats/pin') {
       const { friendId, pinned } = body;
       if (typeof friendId !== 'string' || !this.areFriends(me.userId, friendId) || friendId === this.adminId) return err('Invalid chat', 400);
@@ -1062,7 +1106,7 @@ export class Hub extends DurableObject {
         }
         this.addMessage(msg);
         this.emitTo([recipientId, me.userId], 'chat-message', msg);
-        if (!this.isOnline(recipientId)) this.pushTo(recipientId, { kind: 'message', title: me.name, body: 'New message', tag: 'msg-' + me.userId });
+        if (!this.isOnline(recipientId)) this.pushTo(recipientId, { kind: 'message', title: me.name, body: 'New message', tag: 'msg-' + me.userId, silent: !!this.prefOf(recipientId, me.userId).silent });
         return;
       }
       case 'mark-messages-read': {
@@ -1147,7 +1191,7 @@ export class Hub extends DurableObject {
         this.calls.set(roomId, { callerId: me.userId, calleeId: recipientId, type: callType });
         // The callee's app is closed: wake the phone. The call rings when they open the notification.
         if (offline) {
-          this.pushTo(recipientId, { kind: 'call', title: `${me.name} is calling`, body: callType === 'audio' ? 'Incoming voice call. Tap to answer.' : 'Incoming video call. Tap to answer.', tag: 'call-' + roomId }, true);
+          this.pushTo(recipientId, { kind: 'call', title: `${me.name} is calling`, body: callType === 'audio' ? 'Incoming voice call. Tap to answer.' : 'Incoming video call. Tap to answer.', tag: 'call-' + roomId, silent: !!this.prefOf(recipientId, me.userId).muteCalls }, true);
         }
         this.emitTo([recipientId], 'incoming-call', {
           roomId,
