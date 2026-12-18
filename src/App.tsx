@@ -1,6 +1,6 @@
 import { Component, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { KiteSocket } from './socket';
-import { Bell, Check, ChevronRight, Copy, LogOut, MoreVertical, Phone, Pin, Sparkles, UserPlus, Users, Video, X } from 'lucide-react';
+import { Archive, Bell, BellOff, Check, ChevronLeft, ChevronRight, Copy, Eraser, EyeOff, LogOut, MoreVertical, Phone, PhoneOff, Pin, Sparkles, Trash2, UserMinus, UserPlus, Users, Video, X } from 'lucide-react';
 import { api, ApiError, getToken, loadToken, setToken } from './api.ts';
 import Auth from './Auth.tsx';
 import Avatar from './Avatar.tsx';
@@ -133,6 +133,12 @@ function Messenger({ user, onLogout, onUserChange }: { user: User; onLogout: () 
   const [officeOpen, setOfficeOpen] = useState(false);
   const [alertKey, setAlertKey] = useState(0);
   const [locOk, setLocOk] = useState(false);
+  // Long-press menu on a chat in the list.
+  const [chatMenu, setChatMenu] = useState<Friend | null>(null);
+  const [deleteMenu, setDeleteMenu] = useState<Friend | null>(null);
+  const [showArchived, setShowArchived] = useState(false);
+  const pressTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pressed = useRef(false);
   // iPhone/iPad: notifications and location are optional (Safari asks again every session).
   const ios = isIOS();
   const [alertTipHidden, setAlertTipHidden] = useState(() => {
@@ -280,8 +286,12 @@ function Messenger({ user, onLogout, onUserChange }: { user: User; onLogout: () 
       setMessages(prev => (prev.some(m => m.id === msg.id) ? prev : [...prev, msg]));
       if (msg.senderId !== user.userId) {
         const watching = !document.hidden && selectedRef.current === msg.senderId;
+        // "Silent notice": the message still arrives, just with no sound or alert.
+        const silent = !!friendsRef.current.find(f => f.userId === msg.senderId)?.prefs?.silent;
         if (watching) s.emit('mark-messages-read', { friendId: msg.senderId });
-        else if (document.hidden) {
+        else if (silent) {
+          /* no sound */
+        } else if (document.hidden) {
           void notify('KiteChat', 'You have a message', `msg-${msg.senderId}`);
         } else playMessageSound();
       }
@@ -360,12 +370,14 @@ function Messenger({ user, onLogout, onUserChange }: { user: User; onLogout: () 
 
   // Ring (and show a system notification) for an incoming call.
   const incomingId = calls.incoming && !inCall ? calls.incoming.callerName : null;
+  // "Mute incoming calls": the call still shows on screen, but does not ring.
+  const callMuted = !!(calls.incoming && friends.find(f => f.userId === calls.incoming!.callerId)?.prefs?.muteCalls);
   useEffect(() => {
-    if (!incomingId) return;
+    if (!incomingId || callMuted) return;
     startRinging();
     void notify('KiteChat', 'You have an incoming call', 'incoming-call', true);
     return stopRinging;
-  }, [incomingId]);
+  }, [incomingId, callMuted]);
 
   const sendBroadcast = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -403,6 +415,39 @@ function Messenger({ user, onLogout, onUserChange }: { user: User; onLogout: () 
       setTimeout(() => setListNote(''), 4000);
     }
   };
+
+  /** Long-press menu actions. Each one only changes things for me. */
+  const chatPref = async (f: Friend, change: Record<string, unknown>, note: string) => {
+    setChatMenu(null);
+    setDeleteMenu(null);
+    setListNote('');
+    try {
+      await api('/api/chats/prefs', { friendId: f.userId, ...change });
+      if (change.clear) setMessages(prev => prev.filter(m => m.senderId !== f.userId && m.recipientId !== f.userId));
+      if (change.hide && selectedRef.current === f.userId) setSelectedId(null);
+      await loadData();
+      setListNote(note);
+    } catch (err) {
+      setListNote(err instanceof ApiError ? err.message : 'Could not change this chat');
+    }
+    setTimeout(() => setListNote(''), 3000);
+  };
+  const unfriend = async (f: Friend) => {
+    if (!window.confirm(`Remove ${f.name} from your friends? Your chat with them will be removed from your list.`)) return;
+    setDeleteMenu(null);
+    try {
+      await api('/api/chats/unfriend', { friendId: f.userId });
+      setSelectedId(cur => (cur === f.userId ? null : cur));
+      await loadData();
+    } catch (err) {
+      setListNote(err instanceof ApiError ? err.message : 'Could not remove this friend');
+      setTimeout(() => setListNote(''), 3000);
+    }
+  };
+  /** A chat that was hidden comes back when a newer message arrives. */
+  const lastAt = (id: string) => messages.reduce((t, m) => (m.senderId === id || m.recipientId === id ? Math.max(t, m.timestamp) : t), 0);
+  const isHidden = (f: Friend) => !!f.prefs?.hiddenAt && lastAt(f.userId) <= f.prefs.hiddenAt;
+  const archivedCount = friends.filter(f => !f.isAdmin && f.prefs?.archived && !isHidden(f)).length;
 
   const pinMessage = async (messageId: string, pinned: boolean): Promise<string | null> => {
     try {
@@ -627,7 +672,24 @@ function Messenger({ user, onLogout, onUserChange }: { user: User; onLogout: () 
                 <p className="text-xs">No friends yet. Tap Add and enter their User ID.</p>
               </div>
             ) : (
-              [...friends]
+              <>
+              {showArchived ? (
+                <button onClick={() => setShowArchived(false)} className="w-full flex items-center gap-2 px-3 py-2.5 rounded-xl text-sm text-cyan-400 hover:bg-slate-800/50">
+                  <ChevronLeft className="w-4 h-4" /> Back to chats
+                  <span className="ml-auto text-xs text-slate-500">Archived</span>
+                </button>
+              ) : (
+                archivedCount > 0 && (
+                  <button onClick={() => setShowArchived(true)} className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm text-slate-300 hover:bg-slate-800/50">
+                    <Archive className="w-5 h-5 text-slate-400" />
+                    <span className="flex-1 text-left">Archived</span>
+                    <span className="text-xs text-slate-500">{archivedCount}</span>
+                  </button>
+                )
+              )}
+              {[...friends]
+                // Archived chats only show under "Archived"; hidden chats stay out until a new message arrives.
+                .filter(f => (f.isAdmin ? !showArchived : !isHidden(f) && !!f.prefs?.archived === showArchived))
                 // System Broadcast first, then the chats this person pinned, then everyone else.
                 .sort((a, b) => Number(!!b.isAdmin) - Number(!!a.isAdmin) || (a.pinOrder != null && a.pinOrder >= 0 ? a.pinOrder : 99) - (b.pinOrder != null && b.pinOrder >= 0 ? b.pinOrder : 99))
                 .map(f => {
@@ -640,7 +702,32 @@ function Messenger({ user, onLogout, onUserChange }: { user: User; onLogout: () 
                       selectedId === f.userId ? 'bg-slate-800 border border-slate-700' : 'hover:bg-slate-800/50 border border-transparent'
                     }`}
                   >
-                    <button onClick={() => selectFriend(f)} className="flex-1 min-w-0 text-left flex items-center justify-between p-3">
+                    <button
+                      onClick={() => {
+                        if (pressed.current) {
+                          pressed.current = false;
+                          return;
+                        }
+                        selectFriend(f);
+                      }}
+                      onPointerDown={() => {
+                        if (f.isAdmin) return;
+                        pressed.current = false;
+                        if (pressTimer.current) clearTimeout(pressTimer.current);
+                        pressTimer.current = setTimeout(() => {
+                          pressed.current = true;
+                          setChatMenu(f);
+                        }, 550);
+                      }}
+                      onPointerUp={() => pressTimer.current && clearTimeout(pressTimer.current)}
+                      onPointerLeave={() => pressTimer.current && clearTimeout(pressTimer.current)}
+                      onPointerCancel={() => pressTimer.current && clearTimeout(pressTimer.current)}
+                      onContextMenu={e => {
+                        e.preventDefault();
+                        if (!f.isAdmin) setChatMenu(f);
+                      }}
+                      className="flex-1 min-w-0 text-left flex items-center justify-between p-3 select-none [-webkit-touch-callout:none]"
+                    >
                       <div className="flex items-center gap-3 min-w-0">
                         <div className="relative shrink-0">
                           <Avatar avatar={f.avatar} photoUrl={f.photoUrl} />
@@ -650,6 +737,8 @@ function Messenger({ user, onLogout, onUserChange }: { user: User; onLogout: () 
                           <h4 className="text-sm font-semibold text-white truncate">
                             {f.name}
                             {f.isAdmin && <span className="ml-2 align-middle px-1.5 py-0.5 rounded-md bg-cyan-500/20 text-cyan-400 text-[10px] font-semibold">Official</span>}
+                            {f.prefs?.silent && <BellOff className="inline ml-1.5 w-3.5 h-3.5 text-slate-500 align-[-2px]" aria-label="Silent" />}
+                            {f.prefs?.muteCalls && <PhoneOff className="inline ml-1 w-3.5 h-3.5 text-slate-500 align-[-2px]" aria-label="Calls muted" />}
                           </h4>
                           <span className="text-[10px] font-mono text-cyan-400">{f.isAdmin ? 'Updates from Kite' : f.userId}</span>
                         </div>
@@ -674,10 +763,75 @@ function Messenger({ user, onLogout, onUserChange }: { user: User; onLogout: () 
                     )}
                   </div>
                 );
-              })
+              })}
+              </>
             )}
           </div>
         </aside>
+
+        {chatMenu && (
+          <div className="fixed inset-0 z-50 bg-black/50 flex items-end sm:items-center justify-center" onClick={() => setChatMenu(null)}>
+            <div className="w-full max-w-sm bg-slate-900 border border-slate-800 rounded-t-3xl sm:rounded-3xl p-4 pb-6 space-y-1" onClick={e => e.stopPropagation()}>
+              <div className="flex items-center gap-3 px-2 pb-3">
+                <Avatar avatar={chatMenu.avatar} photoUrl={chatMenu.photoUrl} className="w-9 h-9 text-sm" />
+                <div className="min-w-0">
+                  <p className="text-sm font-semibold text-white truncate">{chatMenu.name}</p>
+                  <p className="text-[10px] font-mono text-cyan-400">{chatMenu.userId}</p>
+                </div>
+              </div>
+              {(() => {
+                const f = chatMenu;
+                const p = f.prefs ?? {};
+                const pinnedNow = f.pinOrder != null && f.pinOrder >= 0;
+                const row = 'w-full flex items-center gap-3 px-3 py-3 rounded-xl hover:bg-slate-800 text-left text-sm text-white';
+                return (
+                  <>
+                    <button className={row} onClick={() => { if (window.confirm(`Clear all messages with ${f.name}? This only clears them for you.`)) void chatPref(f, { clear: true }, 'Chat cleared'); }}>
+                      <Eraser className="w-5 h-5 text-slate-400" /> Clear chat
+                    </button>
+                    <button className={row} onClick={() => { setChatMenu(null); void pinChat(f); }}>
+                      <Pin className="w-5 h-5 text-slate-400" /> {pinnedNow ? 'Unpin chat' : 'Pin chat'}
+                    </button>
+                    <button className={row} onClick={() => { setChatMenu(null); setDeleteMenu(f); }}>
+                      <Trash2 className="w-5 h-5 text-rose-400" /> <span className="text-rose-300">Delete chat</span>
+                    </button>
+                    <button className={row} onClick={() => void chatPref(f, { archived: !p.archived }, p.archived ? 'Chat unarchived' : 'Chat archived')}>
+                      <Archive className="w-5 h-5 text-slate-400" /> {p.archived ? 'Unarchive chat' : 'Archive chat'}
+                    </button>
+                    <button className={row} onClick={() => void chatPref(f, { silent: !p.silent }, p.silent ? 'Message sound on' : 'Messages will be silent')}>
+                      <BellOff className="w-5 h-5 text-slate-400" /> {p.silent ? 'Turn message sound on' : 'Silent notice'}
+                    </button>
+                    <button className={row} onClick={() => void chatPref(f, { muteCalls: !p.muteCalls }, p.muteCalls ? 'Calls will ring' : 'Calls will not ring')}>
+                      <PhoneOff className="w-5 h-5 text-slate-400" /> {p.muteCalls ? 'Unmute incoming calls' : 'Mute incoming calls'}
+                    </button>
+                  </>
+                );
+              })()}
+            </div>
+          </div>
+        )}
+        {deleteMenu && (
+          <div className="fixed inset-0 z-50 bg-black/50 flex items-end sm:items-center justify-center" onClick={() => setDeleteMenu(null)}>
+            <div className="w-full max-w-sm bg-slate-900 border border-slate-800 rounded-t-3xl sm:rounded-3xl p-4 pb-6 space-y-1" onClick={e => e.stopPropagation()}>
+              <h4 className="px-2 pb-2 text-sm font-bold text-white">Delete chat with {deleteMenu.name}</h4>
+              <button
+                className="w-full flex items-start gap-3 px-3 py-3 rounded-xl hover:bg-slate-800 text-left"
+                onClick={() => { if (window.confirm(`Clear all messages with ${deleteMenu.name}? This only clears them for you.`)) void chatPref(deleteMenu, { clear: true }, 'Chat cleared'); }}
+              >
+                <Eraser className="w-5 h-5 mt-0.5 text-slate-400" />
+                <span><span className="block text-sm text-white">Clear</span><span className="block text-[11px] text-slate-400">Remove all messages for you. The chat stays.</span></span>
+              </button>
+              <button className="w-full flex items-start gap-3 px-3 py-3 rounded-xl hover:bg-slate-800 text-left" onClick={() => void chatPref(deleteMenu, { hide: true }, 'Chat hidden')}>
+                <EyeOff className="w-5 h-5 mt-0.5 text-slate-400" />
+                <span><span className="block text-sm text-white">Hide</span><span className="block text-[11px] text-slate-400">Remove the chat from your list. It comes back if they send a new message.</span></span>
+              </button>
+              <button className="w-full flex items-start gap-3 px-3 py-3 rounded-xl hover:bg-slate-800 text-left" onClick={() => void unfriend(deleteMenu)}>
+                <UserMinus className="w-5 h-5 mt-0.5 text-rose-400" />
+                <span><span className="block text-sm text-rose-300">Unfriend</span><span className="block text-[11px] text-slate-400">Remove {deleteMenu.name} from your friends.</span></span>
+              </button>
+            </div>
+          </div>
+        )}
 
         <section className={`${selected ? 'flex' : 'hidden md:flex'} flex-1 min-w-0 flex-col bg-slate-950`}>
           {selected ? (

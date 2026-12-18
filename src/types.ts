@@ -19,6 +19,8 @@ export interface Friend extends User {
   isOnline: boolean;
   /** Position among the chats this person pinned (0 to 2), or -1 when not pinned. */
   pinOrder?: number;
+  /** My own settings for this chat (long-press menu). */
+  prefs?: { archived?: boolean; hiddenAt?: number; clearedAt?: number; silent?: boolean; muteCalls?: boolean };
 }
 
 export interface ChatMessage {
