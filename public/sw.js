@@ -36,10 +36,11 @@ self.addEventListener('push', event => {
       return self.registration.showNotification(d.title || 'KiteChat', {
         body: d.body || 'You have a message',
         tag: d.tag || 'kitechat',
-        renotify: true,
-        requireInteraction: call,
-        vibrate: call ? [400, 200, 400, 200, 400, 200, 400] : [200, 100, 200],
-        silent: false
+        // "Silent notice" / "Mute incoming calls": still shown, but no sound or vibration.
+        renotify: !d.silent,
+        requireInteraction: call && !d.silent,
+        vibrate: d.silent ? [] : call ? [400, 200, 400, 200, 400, 200, 400] : [200, 100, 200],
+        silent: !!d.silent
       });
     })
   );
