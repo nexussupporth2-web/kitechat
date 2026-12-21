@@ -842,6 +842,14 @@ export class Hub extends DurableObject {
     }
 
     if (req.method === 'GET' && path === '/api/push/key') return json({ key: this.vapid?.pub ?? null });
+    if (req.method === 'POST' && path === '/api/push/test') {
+      // "Alert check" test: sends this person an alert to every phone they registered for alerts.
+      if (!this.rateLimit(req, path, 5, 60_000)) return err('Too many tests, try again in a minute', 429);
+      if (!this.vapid) return err('The server has no alert keys set up', 503);
+      if (!(me.pushSubs ?? []).length) return err('This phone is not registered for alerts yet. Tap "Fix registration".', 400);
+      this.pushTo(me.userId, { kind: 'message', title: 'Kite test alert', body: 'Alerts are working on this phone 🎉', tag: 'test' });
+      return json({ ok: true });
+    }
     if (req.method === 'POST' && path === '/api/translate') {
       const text = typeof body?.text === 'string' ? body.text.trim().slice(0, 2000) : '';
       const to = typeof body?.to === 'string' ? body.to : '';
