@@ -16,6 +16,7 @@ import LocationGate from './LocationGate.tsx';
 import ContactGate from './ContactGate.tsx';
 import { APP_VERSION } from './version.ts';
 import { startSettingsSync } from './settingsSync.ts';
+import AlertCheck, { openAsOwnApp } from './AlertCheck.tsx';
 import { DeviceAlert, ForcePassword, OfficeAccounts } from './Security.tsx';
 import { downloadSharedFile, isIOS, sendFileToFriend, uploadBroadcastFile, type MediaConfig } from './media.ts';
 import { enableNotifications, notificationState, notify, playMessageSound, registerSW, startRinging, stopRinging, subscribePush, unlockAudioOnFirstTap } from './notify.ts';
@@ -135,6 +136,7 @@ function Messenger({ user, onLogout, onUserChange }: { user: User; onLogout: () 
   const [alertKey, setAlertKey] = useState(0);
   const [locOk, setLocOk] = useState(false);
   // Long-press menu on a chat in the list.
+  const [alertCheckOpen, setAlertCheckOpen] = useState(false);
   const [chatMenu, setChatMenu] = useState<Friend | null>(null);
   const [deleteMenu, setDeleteMenu] = useState<Friend | null>(null);
   const [showArchived, setShowArchived] = useState(false);
@@ -527,32 +529,39 @@ function Messenger({ user, onLogout, onUserChange }: { user: User; onLogout: () 
         />
       )}
 
-      {ios && notifState !== 'granted' && !alertTipHidden && (
-        <div className="shrink-0 flex items-center gap-2 px-4 py-2 bg-cyan-500/10 border-b border-cyan-500/20 text-xs text-cyan-200">
-          <span className="flex-1">
-            {(navigator as Navigator & { standalone?: boolean }).standalone && 'Notification' in window
-              ? '🔔 Turn on message alerts so you never miss a message.'
-              : '🔔 To get message alerts on iPhone: tap Share → Add to Home Screen, then open Kite from that icon.'}
-          </span>
-          {(navigator as Navigator & { standalone?: boolean }).standalone && 'Notification' in window && (
-            <button onClick={() => void turnOnNotifications()} className="px-2.5 py-1 rounded-lg bg-cyan-500 text-accent-ink font-semibold">Turn on</button>
-          )}
-          <button
-            onClick={() => {
-              setAlertTipHidden(true);
-              try {
-                sessionStorage.setItem('kite.alertTip', '1');
-              } catch {
-                /* ignore */
-              }
-            }}
-            className="w-7 h-7 rounded-lg bg-slate-800 text-slate-300 flex items-center justify-center"
-            aria-label="Hide"
-          >
-            <X className="w-4 h-4" />
-          </button>
-        </div>
-      )}
+      {ios && notifState !== 'granted' && !alertTipHidden && (() => {
+        // Only show "Turn on" where it can really work: Kite open from its own Home Screen icon.
+        const own = openAsOwnApp();
+        const blocked = notifState === 'denied';
+        const text = !own
+          ? '🔔 For message alerts on iPhone: open Kite in Safari → Share → Add to Home Screen, then always open Kite from that icon.'
+          : blocked
+            ? '🔔 Alerts are blocked. Go to iPhone Settings → Notifications → Kite → Allow Notifications.'
+            : '🔔 Turn on message alerts so you never miss a message.';
+        return (
+          <div className="shrink-0 flex items-center gap-2 px-4 py-2 bg-cyan-500/10 border-b border-cyan-500/20 text-xs text-cyan-200">
+            <span className="flex-1">{text}</span>
+            {own && !blocked && notifState !== 'unsupported' && (
+              <button onClick={() => void turnOnNotifications()} className="px-2.5 py-1 rounded-lg bg-cyan-500 text-accent-ink font-semibold">Turn on</button>
+            )}
+            <button
+              onClick={() => {
+                setAlertTipHidden(true);
+                try {
+                  sessionStorage.setItem('kite.alertTip', '1');
+                } catch {
+                  /* ignore */
+                }
+              }}
+              className="w-7 h-7 rounded-lg bg-slate-800 text-slate-300 flex items-center justify-center"
+              aria-label="Hide"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        );
+      })()}
+      {alertCheckOpen && <AlertCheck onClose={() => { setAlertCheckOpen(false); setNotifState(notificationState()); }} />}
 
       <header
         className={`${selected && tab === 'chats' ? 'hidden md:flex' : 'flex'} items-center justify-between gap-2 px-4 sm:px-6 py-3 border-b border-slate-800 bg-slate-900/60 shrink-0 relative z-30`}
@@ -612,7 +621,16 @@ function Messenger({ user, onLogout, onUserChange }: { user: User; onLogout: () 
                 <button role="menuitem" onClick={() => { setMenuOpen(false); onLogout(); }} className="w-full text-left px-4 py-3 text-sm text-rose-400 hover:bg-slate-800 flex items-center gap-2">
                   <LogOut className="w-4 h-4" /> Logout
                 </button>
-                <p className="px-4 py-2 border-t border-slate-800 text-[11px] text-slate-500 text-center select-none">KiteChat {APP_VERSION}</p>
+                <button
+                  onClick={() => {
+                    setMenuOpen(false);
+                    setAlertCheckOpen(true);
+                  }}
+                  className="w-full px-4 py-2 border-t border-slate-800 text-[11px] text-slate-500 text-center select-none"
+                  title="Alert check"
+                >
+                  KiteChat {APP_VERSION}
+                </button>
               </div>
             </>
           )}
